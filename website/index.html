@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050708">
+  <meta name="description" content="Qunswer is a privacy-first Android call assistant with local audio tools and call data controls.">
+  <title>Qunswer — Your calls. Your rules.</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="config.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="#" aria-label="Qunswer home">
+      <img src="assets/q-mark.svg" alt="" width="38" height="38">
+      <span>Qunswer</span>
+    </a>
+    <nav class="nav">
+      <a href="#features" data-i18n="navFeatures">Features</a>
+      <a href="#privacy" data-i18n="navPrivacy">Privacy</a>
+      <a href="#faq" data-i18n="navFaq">FAQ</a>
+    </nav>
+    <div class="header-actions">
+      <button class="lang-button" id="languageToggle" type="button">العربية</button>
+      <a class="header-download" href="#download" data-i18n="download">Download</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero section-wrap">
+      <div class="hero-copy">
+        <p class="eyebrow">ANDROID CALL ASSISTANT</p>
+        <h1 data-i18n="heroTitle">Your calls.<br><span>Your rules.</span></h1>
+        <p class="hero-lede" data-i18n="heroText">A focused call-assistant workspace for your profile, voice messages and call records — with local-first data controls.</p>
+        <div class="hero-actions">
+          <a class="button button-primary" id="heroDownload" href="#download">
+            <span data-i18n="downloadApk">Download APK</span><span aria-hidden="true">↗</span>
+          </a>
+          <a class="button button-quiet" href="#features" data-i18n="exploreFeatures">Explore features</a>
+        </div>
+        <p class="micro-note" data-i18n="heroNote">Android installation package · Manual installation</p>
+      </div>
+      <div class="product-visual" aria-label="Qunswer app preview">
+        <div class="device-frame">
+          <div class="device-top"><span></span><span></span></div>
+          <div class="device-screen">
+            <div class="app-top"><img src="assets/q-mark.svg" alt=""><strong>Qunswer</strong><span>•••</span></div>
+            <div class="app-status">AUTOMATION STATUS</div>
+            <div class="power-ring"><div><b>OFF</b><small>PAUSED</small></div></div>
+            <div class="preview-caption">Your workspace is ready</div>
+            <div class="mini-panel"><span>VOICE MESSAGE</span><div class="waveform"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><small>Local audio preview</small></div>
+            <div class="mini-panel rows"><span>RECENT ACTIVITY</span><div><b></b><i></i><small>Call history stays on device</small></div></div>
+          </div>
+        </div>
+        <div class="visual-glow"></div>
+      </div>
+    </section>
+
+    <section class="trust-strip">
+      <div><b>LOCAL-FIRST</b><span data-i18n="trustLocal">Your profile and records stay on your phone</span></div>
+      <div><b>VOICE TOOLS</b><span data-i18n="trustVoice">Import, record and preview audio</span></div>
+      <div><b>ANDROID</b><span data-i18n="trustAndroid">Built as a native Android app</span></div>
+    </section>
+
+    <section class="features section-wrap" id="features">
+      <div class="section-heading">
+        <p class="eyebrow" data-i18n="featuresEyebrow">MADE FOR YOUR WORKFLOW</p>
+        <h2 data-i18n="featuresTitle">A calmer way to manage call workflows.</h2>
+        <p data-i18n="featuresText">Keep the essentials together, without sending your private call data to a cloud dashboard.</p>
+      </div>
+      <div class="feature-list">
+        <article class="feature-row">
+          <div class="feature-index">01</div><div><h3 data-i18n="featureOneTitle">One clear control</h3><p data-i18n="featureOneText">A master switch keeps the configured workflow preference visible and easy to pause.</p></div><span class="feature-symbol">◉</span>
+        </article>
+        <article class="feature-row">
+          <div class="feature-index">02</div><div><h3 data-i18n="featureTwoTitle">Your voice, ready</h3><p data-i18n="featureTwoText">Import an audio file or record a message with your phone microphone, then preview it in the app.</p></div><span class="feature-symbol">〰</span>
+        </article>
+        <article class="feature-row">
+          <div class="feature-index">03</div><div><h3 data-i18n="featureThreeTitle">Private by design</h3><p data-i18n="featureThreeText">Profile settings and the app's own call records are stored locally, with backup export and restore.</p></div><span class="feature-symbol">⌂</span>
+        </article>
+      </div>
+    </section>
+
+    <section class="privacy-section" id="privacy">
+      <div class="section-wrap privacy-grid">
+        <div><p class="eyebrow" data-i18n="privacyEyebrow">YOUR DATA, YOUR DEVICE</p><h2 data-i18n="privacyTitle">Private information belongs on your phone.</h2></div>
+        <div><p data-i18n="privacyText">Qunswer's starter app stores profile preferences, imported voice files and its own records on the device. Backups are created only when you choose to export them.</p><p class="fine-print" data-i18n="privacyFine">Call automation and WhatsApp delivery are not enabled in this starter release. See the technical notes before relying on call handling.</p></div>
+      </div>
+    </section>
+
+    <section class="section-wrap" id="faq" style="padding-block:20px 70px;max-width:850px">
+      <p class="eyebrow">FAQ</p>
+      <h2 style="font-size:32px;letter-spacing:-.04em" data-i18n="faqTitle">Is automatic call audio enabled?</h2>
+      <p style="color:var(--muted)" data-i18n="faqText">Not in this starter build. Caller-audible audio and automated WhatsApp delivery require additional supported telephony and provider integration.</p>
+    </section>
+
+    <section class="download-section section-wrap" id="download">
+      <div class="download-copy">
+        <p class="eyebrow" data-i18n="downloadEyebrow">GET QUNSWER</p>
+        <h2 data-i18n="downloadTitle">Start with your own workspace.</h2>
+        <p data-i18n="downloadText">Download the Android APK from the latest published release. Manual installation is required.</p>
+      </div>
+      <div class="download-actions">
+        <a class="button button-primary download-main" id="downloadButton" href="#" target="_blank" rel="noopener">
+          <span data-i18n="downloadApk">Download APK</span><span aria-hidden="true">↓</span>
+        </a>
+        <a class="play-button" id="playButton" href="#" aria-disabled="true">
+          <span class="play-icon">▶</span><span><b>Google Play</b><small data-i18n="comingSoon">Coming soon</small></span>
+        </a>
+        <p id="downloadStatus" class="download-status" role="status"></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <a class="brand" href="#"><img src="assets/q-mark.svg" alt="" width="30" height="30"><span>Qunswer</span></a>
+    <span>© <span id="year"></span> Qunswer</span>
+    <a href="privacy.html" data-i18n="privacyPolicy">Privacy policy</a>
+  </footer>
+</body>
+</html>

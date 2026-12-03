@@ -1,0 +1,33 @@
+package app.qunswer.mobile.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "qunswer_settings")
+
+class SettingsStore(private val context: Context) {
+    private object Keys {
+        val enabled = booleanPreferencesKey("automation_enabled")
+        val profileName = stringPreferencesKey("profile_name")
+        val companyName = stringPreferencesKey("company_name")
+        val replyText = stringPreferencesKey("reply_text")
+        val audioPath = stringPreferencesKey("audio_path")
+    }
+
+    val enabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.enabled] ?: false }
+    val profileName: Flow<String> = context.dataStore.data.map { it[Keys.profileName] ?: "" }
+    val companyName: Flow<String> = context.dataStore.data.map { it[Keys.companyName] ?: "" }
+    val replyText: Flow<String> = context.dataStore.data.map { it[Keys.replyText] ?: "Thank you for calling. We will get back to you soon." }
+    val audioPath: Flow<String> = context.dataStore.data.map { it[Keys.audioPath] ?: "" }
+
+    suspend fun setEnabled(value: Boolean) = context.dataStore.edit { it[Keys.enabled] = value }
+    suspend fun setProfileName(value: String) = context.dataStore.edit { it[Keys.profileName] = value }
+    suspend fun setCompanyName(value: String) = context.dataStore.edit { it[Keys.companyName] = value }
+    suspend fun setReplyText(value: String) = context.dataStore.edit { it[Keys.replyText] = value }
+    suspend fun setAudioPath(value: String) = context.dataStore.edit { it[Keys.audioPath] = value }
+}
