@@ -7,6 +7,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -31,10 +35,12 @@ import app.qunswer.mobile.data.CallHistoryEntity
 import app.qunswer.mobile.data.QunswerDatabase
 import app.qunswer.mobile.data.SettingsStore
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -70,12 +76,56 @@ private fun QunswerApp() {
     var reply by remember(savedReply) { mutableStateOf(savedReply) }
     var recording by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
+    var ttsReady by remember { mutableStateOf(false) }
+    var speaking by remember { mutableStateOf(false) }
+    var ttsError by remember { mutableStateOf("") }
+    val ttsEngine = remember { mutableStateOf<TextToSpeech?>(null) }
     var notice by remember { mutableStateOf("Local-first mode. Carrier automation is not enabled in this build.") }
     var history by remember { mutableStateOf(emptyList<CallHistoryEntity>()) }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
 
     val audioDir = remember { File(context.filesDir, "audio").apply { mkdirs() } }
+
+    DisposableEffect(context) {
+        val engine = TextToSpeech(context) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                ttsReady = true
+                ttsError = ""
+            } else {
+                ttsReady = false
+                ttsError = "The device text-to-speech engine could not be initialized."
+            }
+        }
+        ttsEngine.value = engine
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {
+                Handler(Looper.getMainLooper()).post { speaking = true }
+            }
+            override fun onDone(utteranceId: String?) {
+                Handler(Looper.getMainLooper()).post { speaking = false }
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                Handler(Looper.getMainLooper()).post {
+                    speaking = false
+                    notice = "Text-to-speech playback failed. Check the installed voice data."
+                }
+            }
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                Handler(Looper.getMainLooper()).post {
+                    speaking = false
+                    notice = "Text-to-speech playback failed (code $errorCode)."
+                }
+            }
+        })
+        onDispose {
+            runCatching { engine.stop(); engine.shutdown() }
+            ttsEngine.value = null
+            ttsReady = false
+            speaking = false
+        }
+    }
 
     LaunchedEffect(Unit) { history = db.calls().all() }
 
@@ -267,10 +317,18 @@ private fun QunswerApp() {
                 OutlinedTextField(value = company, onValueChange = { company = it }, label = { Text("Company name") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), singleLine = true)
                 Button(onClick = {
                     scope.launch {
-                        settings.setProfileName(name.trim())
-                        settings.setCompanyName(company.trim())
-                        settings.setReplyText(reply)
-                        notice = "Profile and reply message saved locally."
+                        runCatching {
+                            settings.saveProfile(name.trim(), company.trim(), reply.trim())
+                            val storedName = settings.profileName.first()
+                            val storedCompany = settings.companyName.first()
+                            val storedReply = settings.replyText.first()
+                            check(storedName == name.trim() && storedCompany == company.trim() && storedReply == reply.trim()) {
+                                "Saved values could not be verified."
+                            }
+                            notice = "Profile and reply message saved and verified on this device."
+                        }.onFailure { error ->
+                            notice = "Save failed: ${error.message ?: "Unknown storage error"}"
+                        }
                     }
                 }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Black)) {
@@ -281,6 +339,38 @@ private fun QunswerApp() {
                 OutlinedTextField(value = reply, onValueChange = { reply = it }, label = { Text("Text message (saved locally)") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), minLines = 3)
                 Surface(color = Panel, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("PREVIEW WRITTEN MESSAGE", color = Electric, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Button(onClick = {
+                                runCatching {
+                                    val text = reply.trim()
+                                    require(text.isNotBlank()) { "Write a message first." }
+                                    val engine = ttsEngine.value ?: error("Speech engine is not ready yet.")
+                                    val locale = if (Regex("[\\u0600-\\u06FF]").containsMatchIn(text)) Locale("ar") else Locale.US
+                                    val languageStatus = engine.setLanguage(locale)
+                                    if (languageStatus == TextToSpeech.LANG_MISSING_DATA || languageStatus == TextToSpeech.LANG_NOT_SUPPORTED) {
+                                        error("The ${if (locale.language == "ar") "Arabic" else "English"} voice data is not installed or supported on this phone.")
+                                    }
+                                    engine.setSpeechRate(1.0f)
+                                    val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "qunswer-text-preview")
+                                    check(result == TextToSpeech.SUCCESS) { "The speech engine rejected this text." }
+                                    speaking = true
+                                    notice = "Reading your written message aloud on this phone."
+                                }.onFailure { speaking = false; notice = "Speech preview failed: ${it.message}" }
+                            }, enabled = ttsReady && reply.isNotBlank() && !speaking, shape = RoundedCornerShape(30.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Black)) {
+                                Icon(Icons.Default.RecordVoiceOver, null); Spacer(Modifier.width(6.dp)); Text("Speak text")
+                            }
+                            OutlinedButton(onClick = {
+                                ttsEngine.value?.stop()
+                                speaking = false
+                            }, enabled = speaking, shape = RoundedCornerShape(30.dp)) {
+                                Icon(Icons.Default.Stop, null); Text("Stop speech")
+                            }
+                        }
+                        Text(if (ttsReady) "Uses the phone's installed speech engine. Arabic or English is selected from the text." else ttsError.ifBlank { "Preparing the phone's speech engine…" }, color = Color.Gray, fontSize = 11.sp)
+                        Text("A spoken preview is played locally. It is not transmitted to a cellular caller.", color = Color.Gray, fontSize = 11.sp)
+                        HorizontalDivider(color = Color.DarkGray)
                         Text(if (audioPath.isBlank()) "No audio selected" else File(audioPath).name, color = Color.White, fontWeight = FontWeight.Medium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { audioPicker.launch(arrayOf("audio/*")) }, shape = RoundedCornerShape(30.dp)) {
@@ -323,7 +413,7 @@ private fun QunswerApp() {
                                 Icon(Icons.Default.Stop, null); Text("Stop preview")
                             }
                         }
-                        Text("Preview plays on this device. It is not routed to the other party in a cellular call.",
+                        Text("Imported or recorded audio preview also plays locally only; it is not routed into a SIM call.",
                             color = Color.Gray, fontSize = 11.sp)
                     }
                 }

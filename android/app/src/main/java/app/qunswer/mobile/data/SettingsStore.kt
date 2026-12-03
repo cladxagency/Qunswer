@@ -25,6 +25,13 @@ class SettingsStore(private val context: Context) {
     val replyText: Flow<String> = context.dataStore.data.map { it[Keys.replyText] ?: "Thank you for calling. We will get back to you soon." }
     val audioPath: Flow<String> = context.dataStore.data.map { it[Keys.audioPath] ?: "" }
 
+    suspend fun saveProfile(profileName: String, companyName: String, replyText: String) =
+        context.dataStore.edit { prefs ->
+            prefs[Keys.profileName] = profileName
+            prefs[Keys.companyName] = companyName
+            prefs[Keys.replyText] = replyText
+        }
+
     suspend fun setEnabled(value: Boolean) = context.dataStore.edit { it[Keys.enabled] = value }
     suspend fun setProfileName(value: String) = context.dataStore.edit { it[Keys.profileName] = value }
     suspend fun setCompanyName(value: String) = context.dataStore.edit { it[Keys.companyName] = value }

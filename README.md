@@ -81,3 +81,9 @@ These are intentionally not represented as working features. See `docs/TELEPHONY
 ## Recommended next engineering milestone
 
 Implement and test a compliant default-dialer experience with `InCallService` and full incoming/ongoing call UI. In parallel, validate the required caller-audible audio path. If carrier audio injection is unavailable on the target devices, implement the customer-facing workflow on a SIP/PBX/VoIP provider that supports server-side announcements and call termination.
+
+## Current Android app scope
+
+The Android app now saves the profile and custom reply text together in DataStore and verifies the saved values. It also includes an on-device Text-to-Speech preview for the typed reply (Arabic or English, depending on the text), in addition to imported/recorded audio preview. The spoken preview is local to the phone.
+
+**SIM auto-answer and playing the generated speech to the caller are not implemented in this build.** Android requires a fully qualified default Phone/Dialer app for `InCallService`; and ordinary third-party apps cannot capture or inject cellular call uplink audio using the privileged telephony audio paths. For reliable caller-audible announcements, use a carrier-supported announcement service or SIP/PBX/IVR route.
