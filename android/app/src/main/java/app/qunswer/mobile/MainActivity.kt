@@ -3,14 +3,16 @@ package app.qunswer.mobile
 import android.Manifest
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.app.role.RoleManager
+import android.content.Intent
+import android.provider.Settings
+import android.app.NotificationManager
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
-import android.os.Handler
-import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -47,7 +49,7 @@ import java.util.zip.ZipOutputStream
 
 private val Cyan = Color(0xFF00B5D9)
 private val Electric = Color(0xFF00FFFF)
-private val Black = Color(0xFF050708)
+private val Black = Color(0xFF000000)
 private val Panel = Color(0xFF11191D)
 
 class MainActivity : ComponentActivity() {
@@ -80,8 +82,13 @@ private fun QunswerApp() {
     var speaking by remember { mutableStateOf(false) }
     var ttsError by remember { mutableStateOf("") }
     val ttsEngine = remember { mutableStateOf<TextToSpeech?>(null) }
-    var notice by remember { mutableStateOf("Local-first mode. Carrier automation is not enabled in this build.") }
-    var history by remember { mutableStateOf(emptyList<CallHistoryEntity>()) }
+    var notice by remember { mutableStateOf("Save your profile, then set Qunswer as the default phone app to manage SIM calls.") }
+    var saving by remember { mutableStateOf(false) }
+    var isDefaultDialer by remember {
+        mutableStateOf(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            context.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_DIALER) == true)
+    }
+    val history by db.calls().observeAll().collectAsState(initial = emptyList())
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
 
@@ -98,28 +105,13 @@ private fun QunswerApp() {
             }
         }
         ttsEngine.value = engine
-        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {
-                Handler(Looper.getMainLooper()).post { speaking = true }
-            }
-            override fun onDone(utteranceId: String?) {
-                Handler(Looper.getMainLooper()).post { speaking = false }
-            }
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                Handler(Looper.getMainLooper()).post {
-                    speaking = false
-                    notice = "Text-to-speech playback failed. Check the installed voice data."
-                }
-            }
-            override fun onError(utteranceId: String?, errorCode: Int) {
-                Handler(Looper.getMainLooper()).post {
-                    speaking = false
-                    notice = "Text-to-speech playback failed (code $errorCode)."
-                }
-            }
-        })
         onDispose {
+            runCatching { recorder?.stop() }
+            runCatching { recorder?.release() }
+            recorder = null
+            runCatching { player?.stop() }
+            runCatching { player?.release() }
+            player = null
             runCatching { engine.stop(); engine.shutdown() }
             ttsEngine.value = null
             ttsReady = false
@@ -127,7 +119,25 @@ private fun QunswerApp() {
         }
     }
 
-    LaunchedEffect(Unit) { history = db.calls().all() }
+    val voiceSequence = remember(ttsEngine.value) {
+        ttsEngine.value?.let { engine ->
+            VoiceMessageSequence(
+                engine = engine,
+                onStarted = { speaking = true },
+                onFinished = { speaking = false; notice = "Voice message preview completed." },
+                onFailure = { message -> speaking = false; notice = message }
+            )
+        }
+    }
+    val roleRequestLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        isDefaultDialer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            context.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_DIALER) == true
+        notice = if (isDefaultDialer) "Qunswer is now the default phone app." else "Default phone app selection was not completed."
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notice = if (granted) "Call notifications allowed." else "Notifications are disabled; incoming call alerts may be limited."
+    }
+
 
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -142,8 +152,11 @@ private fun QunswerApp() {
                     FileOutputStream(target).use { output -> input.copyTo(output) }
                 } ?: error("Cannot open selected audio file")
                 scope.launch {
-                    settings.setAudioPath(target.absolutePath)
-                    notice = "Audio imported into private app storage."
+                    runCatching {
+                        settings.setAudioPath(target.absolutePath)
+                        check(settings.audioPath.first() == target.absolutePath) { "The selected audio path could not be saved." }
+                    }.onSuccess { notice = "Audio imported and saved in private app storage." }
+                        .onFailure { notice = "Audio imported but could not be saved: ${it.message}" }
                 }
             }.onFailure { notice = "Audio import failed: ${it.message}" }
         }
@@ -164,7 +177,12 @@ private fun QunswerApp() {
                 r.start()
                 recorder = r
                 recording = true
-                scope.launch { settings.setAudioPath(output.absolutePath) }
+                scope.launch {
+                    runCatching {
+                        settings.setAudioPath(output.absolutePath)
+                        check(settings.audioPath.first() == output.absolutePath) { "Recording path could not be saved." }
+                    }.onFailure { notice = "Recording is active, but its path could not be saved: ${it.message}" }
+                }
                 notice = "Recording started. Keep Qunswer open while recording."
             }.onFailure { recording = false; notice = "Could not start recording: ${it.message}" }
         } else notice = "Microphone permission was not granted."
@@ -263,7 +281,6 @@ private fun QunswerApp() {
                             whatsappState = c.optString("whatsappState")
                         ))
                     }
-                    history = db.calls().all()
                     notice = "Backup imported. Automation remains OFF for safety."
                 }.onFailure { notice = "Import failed: ${it.message}" }
             }
@@ -294,127 +311,183 @@ private fun QunswerApp() {
             ) {
                 Surface(shape = RoundedCornerShape(30.dp), color = Panel, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(if (enabled) "AUTOMATION ENABLED" else "AUTOMATION PAUSED",
+                        Text(if (enabled) "AUTOMATION PREFERENCE ON" else "AUTOMATION PREFERENCE OFF",
                             color = if (enabled) Electric else Color.LightGray, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(12.dp))
                         Switch(
                             checked = enabled,
                             onCheckedChange = { value ->
-                                scope.launch { settings.setEnabled(value) }
-                                notice = if (value) "Master switch enabled. Carrier call actions are not yet implemented." else "Automation paused."
+                                scope.launch {
+                                    runCatching {
+                                        settings.setEnabled(value)
+                                        check(settings.enabled.first() == value) { "The saved setting could not be verified." }
+                                    }.onSuccess {
+                                        notice = if (value) "Automation preference saved as ON. SIM call UI requires Qunswer as default phone app; caller-audible announcements require the PBX route." else "Automation preference saved as OFF."
+                                    }.onFailure { notice = "Could not save automation setting: ${it.message}" }
+                                }
                             },
                             thumbContent = { Icon(if (enabled) Icons.Default.Check else Icons.Default.Pause, null) }
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(if (enabled) "ON" else "OFF", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                        Text("This switch stores your preference; it does not activate unsupported carrier-call automation.",
+                        Text("This switch saves your automation preference. It does not auto-answer SIM calls; automatic announcements require a configured SIP/PBX route.",
                             color = Color.Gray, fontSize = 11.sp)
                     }
                 }
 
-                SectionTitle("USER PROFILE")
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Your name") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), singleLine = true)
-                OutlinedTextField(value = company, onValueChange = { company = it }, label = { Text("Company name") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), singleLine = true)
-                Button(onClick = {
-                    scope.launch {
-                        runCatching {
-                            settings.saveProfile(name.trim(), company.trim(), reply.trim())
-                            val storedName = settings.profileName.first()
-                            val storedCompany = settings.companyName.first()
-                            val storedReply = settings.replyText.first()
-                            check(storedName == name.trim() && storedCompany == company.trim() && storedReply == reply.trim()) {
-                                "Saved values could not be verified."
-                            }
-                            notice = "Profile and reply message saved and verified on this device."
-                        }.onFailure { error ->
-                            notice = "Save failed: ${error.message ?: "Unknown storage error"}"
+                Surface(color = Panel, shape = RoundedCornerShape(30.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("PHONE APP INTEGRATION", color = Electric, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(if (isDefaultDialer) "Qunswer is your default phone app" else "Set Qunswer as your default phone app", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("This enables Android Telecom to deliver SIM calls to Qunswer's incoming-call screen. Android still controls emergency calls.", color = Color.Gray, fontSize = 11.sp)
+                        Button(onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                val manager = context.getSystemService(RoleManager::class.java)
+                                if (manager != null && manager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
+                                    roleRequestLauncher.launch(manager.createRequestRoleIntent(RoleManager.ROLE_DIALER))
+                                } else notice = "The default dialer role is not available on this device."
+                            } else notice = "The Android default dialer role request requires Android 10 or newer."
+                        }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp), colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Black)) {
+                            Text(if (isDefaultDialer) "Check default phone app" else "Set as default phone app", fontWeight = FontWeight.Bold)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = {
+                                if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else notice = "Call notification permission is already granted."
+                            }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(30.dp)) { Text("Call alerts") }
+                            OutlinedButton(onClick = {
+                                if (Build.VERSION.SDK_INT >= 34) {
+                                    val manager = context.getSystemService(NotificationManager::class.java)
+                                    if (manager != null && !manager.canUseFullScreenIntent()) {
+                                        context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).setData(Uri.parse("package:${context.packageName}")))
+                                    } else notice = "Full-screen call alerts are allowed."
+                                } else notice = "Full-screen call alerts are controlled by Android notification settings on this version."
+                            }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(30.dp)) { Text("Full-screen alerts") }
+                        }
+                        OutlinedButton(onClick = { context.startActivity(Intent(context, DialerActivity::class.java)) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp)) {
+                            Icon(Icons.Default.Dialpad, null); Spacer(Modifier.width(6.dp)); Text("Open dial pad")
                         }
                     }
-                }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp),
+                }
+
+                SectionTitle("USER PROFILE")
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Your name") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp), singleLine = true)
+                OutlinedTextField(value = company, onValueChange = { company = it }, label = { Text("Company name") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp), singleLine = true)
+                Button(onClick = {
+                    scope.launch {
+                        saving = true
+                        try {
+                            runCatching {
+                                settings.saveProfile(name.trim(), company.trim(), reply.trim())
+                                val storedName = settings.profileName.first()
+                                val storedCompany = settings.companyName.first()
+                                val storedReply = settings.replyText.first()
+                                check(storedName == name.trim() && storedCompany == company.trim() && storedReply == reply.trim()) {
+                                    "Saved values could not be verified."
+                                }
+                                notice = "Profile and reply message saved and verified on this device."
+                            }.onFailure { error ->
+                                notice = "Save failed: ${error.message ?: "Unknown storage error"}"
+                            }
+                        } finally {
+                            saving = false
+                        }
+                    }
+                }, enabled = !saving, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Black)) {
-                    Text("Save profile", fontWeight = FontWeight.Bold)
+                    Text(if (saving) "Saving…" else "Save profile", fontWeight = FontWeight.Bold)
                 }
 
                 SectionTitle("VOICE MESSAGE")
-                OutlinedTextField(value = reply, onValueChange = { reply = it }, label = { Text("Text message (saved locally)") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), minLines = 3)
-                Surface(color = Panel, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(value = reply, onValueChange = { reply = it }, label = { Text("Text message (saved locally)") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp), minLines = 3)
+                Surface(color = Panel, shape = RoundedCornerShape(30.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("PREVIEW WRITTEN MESSAGE", color = Electric, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("VOICE MESSAGE PREVIEW", color = Electric, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (audioPath.isNotBlank()) "Audio mode: the selected recording plays by itself. No spoken greeting or text is added."
+                            else "Text mode: Welcome I'm {name} from {company} Company, then your message, then Bye bye.",
+                            color = Color.Gray, fontSize = 11.sp
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button(onClick = {
                                 runCatching {
-                                    val text = reply.trim()
-                                    require(text.isNotBlank()) { "Write a message first." }
-                                    val engine = ttsEngine.value ?: error("Speech engine is not ready yet.")
-                                    val locale = if (Regex("[\\u0600-\\u06FF]").containsMatchIn(text)) Locale("ar") else Locale.US
-                                    val languageStatus = engine.setLanguage(locale)
-                                    if (languageStatus == TextToSpeech.LANG_MISSING_DATA || languageStatus == TextToSpeech.LANG_NOT_SUPPORTED) {
-                                        error("The ${if (locale.language == "ar") "Arabic" else "English"} voice data is not installed or supported on this phone.")
+                                    if (audioPath.isNotBlank()) {
+                                        val audio = File(audioPath)
+                                        require(audio.exists() && audio.isFile) { "The selected audio file is missing. Import or record it again." }
+                                        voiceSequence?.stop()
+                                        speaking = false
+                                        player?.release()
+                                        player = MediaPlayer().apply {
+                                            setDataSource(audio.absolutePath)
+                                            setOnCompletionListener {
+                                                playing = false
+                                                it.release()
+                                                player = null
+                                                notice = "Audio preview completed."
+                                            }
+                                            prepare()
+                                            start()
+                                        }
+                                        playing = true
+                                        notice = "Playing the selected audio only. No text is added."
+                                    } else {
+                                        val sequence = voiceSequence ?: error("Speech engine is not ready yet.")
+                                        speaking = true
+                                        sequence.speak(name, company, reply)
+                                        notice = "Playing the greeting, your message, and the sign-off on this phone."
                                     }
-                                    engine.setSpeechRate(1.0f)
-                                    val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "qunswer-text-preview")
-                                    check(result == TextToSpeech.SUCCESS) { "The speech engine rejected this text." }
-                                    speaking = true
-                                    notice = "Reading your written message aloud on this phone."
-                                }.onFailure { speaking = false; notice = "Speech preview failed: ${it.message}" }
-                            }, enabled = ttsReady && reply.isNotBlank() && !speaking, shape = RoundedCornerShape(30.dp),
+                                }.onFailure { speaking = false; playing = false; notice = "Preview failed: ${it.message}" }
+                            }, enabled = !speaking && !playing && (audioPath.isNotBlank() || (ttsReady && reply.isNotBlank() && name.isNotBlank() && company.isNotBlank())), shape = RoundedCornerShape(30.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Black)) {
-                                Icon(Icons.Default.RecordVoiceOver, null); Spacer(Modifier.width(6.dp)); Text("Speak text")
+                                Icon(if (audioPath.isNotBlank()) Icons.Default.PlayArrow else Icons.Default.RecordVoiceOver, null)
+                                Spacer(Modifier.width(6.dp)); Text("Preview message")
                             }
                             OutlinedButton(onClick = {
+                                voiceSequence?.stop()
                                 ttsEngine.value?.stop()
+                                player?.let { runCatching { it.stop() }; it.release() }
+                                player = null
+                                playing = false
                                 speaking = false
-                            }, enabled = speaking, shape = RoundedCornerShape(30.dp)) {
-                                Icon(Icons.Default.Stop, null); Text("Stop speech")
+                                notice = "Preview stopped."
+                            }, enabled = speaking || playing, shape = RoundedCornerShape(30.dp)) {
+                                Icon(Icons.Default.Stop, null); Text("Stop")
                             }
                         }
-                        Text(if (ttsReady) "Uses the phone's installed speech engine. Arabic or English is selected from the text." else ttsError.ifBlank { "Preparing the phone's speech engine…" }, color = Color.Gray, fontSize = 11.sp)
-                        Text("A spoken preview is played locally. It is not transmitted to a cellular caller.", color = Color.Gray, fontSize = 11.sp)
+                        Text(if (ttsReady) "Text preview uses the phone's installed English and Arabic speech voices." else ttsError.ifBlank { "Preparing the phone's speech engine…" }, color = Color.Gray, fontSize = 11.sp)
                         HorizontalDivider(color = Color.DarkGray)
-                        Text(if (audioPath.isBlank()) "No audio selected" else File(audioPath).name, color = Color.White, fontWeight = FontWeight.Medium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (audioPath.isBlank()) "No recording selected — text mode is active" else "Selected audio: ${File(audioPath).name}", color = Color.White, fontWeight = FontWeight.Medium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(onClick = { audioPicker.launch(arrayOf("audio/*")) }, shape = RoundedCornerShape(30.dp)) {
-                                Icon(Icons.Default.UploadFile, null); Spacer(Modifier.width(6.dp)); Text("Import")
+                                Icon(Icons.Default.UploadFile, null); Spacer(Modifier.width(6.dp)); Text("Import audio")
                             }
                             OutlinedButton(onClick = { micPermission.launch(Manifest.permission.RECORD_AUDIO) }, enabled = !recording, shape = RoundedCornerShape(30.dp)) {
                                 Icon(Icons.Default.Mic, null); Spacer(Modifier.width(6.dp)); Text("Record")
                             }
                             OutlinedButton(onClick = {
                                 if (recording) {
-                                    runCatching { recorder?.stop(); recorder?.release() }
-                                    recorder = null; recording = false
-                                    notice = "Recording saved."
+                                    runCatching { recorder?.stop() }.onFailure { notice = "Recording could not be finalized: ${it.message}" }
+                                    runCatching { recorder?.release() }
+                                    recorder = null
+                                    recording = false
+                                    notice = "Recording saved and selected. Preview will play this recording only."
                                 }
                             }, enabled = recording, shape = RoundedCornerShape(30.dp)) {
-                                Icon(Icons.Default.Stop, null); Text("Stop")
+                                Icon(Icons.Default.Stop, null); Text("Finish")
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Button(onClick = {
-                                runCatching {
-                                    if (audioPath.isBlank()) error("Import or record an audio file first")
-                                    player?.release()
-                                    player = MediaPlayer().apply {
-                                        setDataSource(audioPath)
-                                        setOnCompletionListener { playing = false; it.release(); player = null }
-                                        prepare()
-                                        start()
-                                    }
-                                    playing = true
-                                    notice = "Playing local preview on this phone only."
-                                }.onFailure { notice = "Playback failed: ${it.message}" }
-                            }, enabled = !playing, shape = RoundedCornerShape(30.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Cyan)) {
-                                Icon(Icons.Default.PlayArrow, null); Text("Preview")
-                            }
+                        if (audioPath.isNotBlank()) {
                             OutlinedButton(onClick = {
-                                player?.stop(); player?.release(); player = null; playing = false
-                            }, enabled = playing, shape = RoundedCornerShape(30.dp)) {
-                                Icon(Icons.Default.Stop, null); Text("Stop preview")
+                                scope.launch {
+                                    runCatching { settings.setAudioPath("") }
+                                        .onSuccess { notice = "Audio selection cleared. Text message mode is active." }
+                                        .onFailure { notice = "Could not clear audio selection: ${it.message}" }
+                                }
+                            }, shape = RoundedCornerShape(30.dp)) {
+                                Icon(Icons.Default.Delete, null); Text("Use written message instead")
                             }
                         }
-                        Text("Imported or recorded audio preview also plays locally only; it is not routed into a SIM call.",
-                            color = Color.Gray, fontSize = 11.sp)
                     }
                 }
 
@@ -428,17 +501,17 @@ private fun QunswerApp() {
                     }
                 }
                 SectionTitle("CALL HISTORY")
-                Surface(color = Panel, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Panel, shape = RoundedCornerShape(30.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (history.isEmpty()) {
                             Text("No app call records yet", color = Color.White, fontWeight = FontWeight.SemiBold)
-                            Text("Call history will appear here after a supported call-event integration is added. The database and backup format are prepared.", color = Color.Gray, fontSize = 12.sp)
+                            Text("Calls handled by Qunswer will appear here after they end.", color = Color.Gray, fontSize = 12.sp)
                         } else {
                             history.take(10).forEach { item ->
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Column(Modifier.weight(1f)) {
                                         Text(item.displayName.ifBlank { item.phoneNumber }, color = Color.White, fontWeight = FontWeight.SemiBold)
-                                        Text(item.outcome, color = Color.Gray, fontSize = 11.sp)
+                                        Text("${item.outcome} · ${item.durationSeconds}s", color = Color.Gray, fontSize = 11.sp)
                                     }
                                     Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(item.startedAt)), color = Cyan, fontSize = 10.sp)
                                 }
@@ -448,11 +521,12 @@ private fun QunswerApp() {
                     }
                 }
                 SectionTitle("CALL AUTOMATION")
-                Surface(color = Panel, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Panel, shape = RoundedCornerShape(30.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Not activated in this build", color = Electric, fontWeight = FontWeight.Bold)
-                        Text("Cellular auto-answer, caller-audible audio injection, timed disconnect and WhatsApp API delivery require separate Telecom/provider integration and real-device validation. No call is answered automatically by this starter.",
-                            color = Color.LightGray, fontSize = 12.sp)
+                        Text("SIM calls: incoming call screen and manual controls", color = Electric, fontWeight = FontWeight.Bold)
+                        Text("Qunswer can answer, reject, mute and time SIM calls when selected as the default phone app. It does not inject local audio into a SIM call.", color = Color.LightGray, fontSize = 12.sp)
+                        Text("PBX/SIP announcement: provider setup required", color = Electric, fontWeight = FontWeight.Bold)
+                        Text("Caller-audible greeting, recording playback and automatic hang-up will run through the PBX call flow after the SIP provider and business number are configured.", color = Color.LightGray, fontSize = 12.sp)
                     }
                 }
                 Text(notice, color = Cyan, fontSize = 12.sp)

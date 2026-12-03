@@ -4,7 +4,7 @@ Qunswer is a privacy-first Android call-assistant project scaffold with a static
 
 ## Important capability boundary
 
-This package implements the Android app shell, local profile/settings storage, audio import, microphone recording, local playback, local call-log data model, and a starter export/import workflow. It does **not** claim that a locally played audio file is audible to the other party on a cellular call.
+This package implements the Android app shell, local profile/settings storage, audio import, microphone recording, local playback, an Android default-dialer integration with an `InCallService`, a full-screen call UI, a dial pad, local call history capture, and backup import/export. It does **not** claim that a locally played audio file is audible to the other party on a cellular call.
 
 Android's public Telecom APIs can manage calls for a properly implemented default dialer, but they do not provide a general-purpose public API to inject arbitrary media playback into the cellular uplink. A real production implementation of the requested "caller hears custom audio, call ends, then WhatsApp message is sent" must be validated on physical devices or moved to a PBX/SIP/VoIP call path.
 
@@ -55,35 +55,38 @@ WhatsApp automated sending is not implemented in this starter. Use WhatsApp Busi
 - Keep the keystore and passwords private. Never commit them into the repository.
 - A Google Play release should use an Android App Bundle (`.aab`) and Play App Signing.
 
-## What is implemented now
+## What is implemented in 0.2.0
 
-- Profile name and company name stored locally with DataStore
-- Master automation toggle stored locally
-- Audio file picker and copy into app-private storage
-- Microphone recording while the app is foregrounded
-- Local audio preview / playback
-- Room database schema for call history
-- JSON backup export/import of profile, settings, and call-log rows
-- Website download / Play Store placeholder states
+- Profile name, company name and text message saved and verified in DataStore
+- Automation preference saved and verified
+- Audio import into private app storage and persistent selection
+- Microphone recording and saved recording selection
+- Unified preview: fixed English greeting + user message + English sign-off in text mode; selected recording alone in audio mode
+- Android 10+ default phone app role request
+- `ACTION_DIAL` activity and outgoing dial pad
+- `InCallService` integration for Telecom-managed SIM calls
+- Full-screen incoming / ongoing call UI with Answer, Decline, Mute, End call and elapsed timer
+- Completed SIM call history written to Room
+- Full-screen call notification and settings shortcut for Android 14+ access
+- JSON backup export/import of profile, settings, audio and call history
 - GitHub Actions debug APK workflow and signed release workflow template
 
 ## Not implemented / not certified yet
 
-- Auto-answer of cellular calls
-- Cellular uplink injection of a custom audio file
-- Guaranteed programmatic call disconnect after an audio prompt
-- Automatic WhatsApp sending
+- Automatic answer of SIM calls based on the automation switch
+- Playing app-generated TTS or imported audio into the SIM caller's uplink
+- SIP/PBX provider account and webhook integration (provider not selected yet)
+- PBX automatic announcement playback and hang-up after playback
+- Automatic WhatsApp Business Platform delivery
 - Google Play policy approval
-- Device/OEM compatibility certification
+- Real-device and device/OEM compatibility certification
 
 These are intentionally not represented as working features. See `docs/TELEPHONY-AND-WHATSAPP.md`.
 
-## Recommended next engineering milestone
-
-Implement and test a compliant default-dialer experience with `InCallService` and full incoming/ongoing call UI. In parallel, validate the required caller-audible audio path. If carrier audio injection is unavailable on the target devices, implement the customer-facing workflow on a SIP/PBX/VoIP provider that supports server-side announcements and call termination.
-
 ## Current Android app scope
 
-The Android app now saves the profile and custom reply text together in DataStore and verifies the saved values. It also includes an on-device Text-to-Speech preview for the typed reply (Arabic or English, depending on the text), in addition to imported/recorded audio preview. The spoken preview is local to the phone.
+Qunswer 0.2.0 can request the default phone role and provides Android Telecom's incoming and ongoing call UI. The user must grant the role and notification/full-screen access. The app can manually answer, reject, mute and end calls and logs them locally.
 
-**SIM auto-answer and playing the generated speech to the caller are not implemented in this build.** Android requires a fully qualified default Phone/Dialer app for `InCallService`; and ordinary third-party apps cannot capture or inject cellular call uplink audio using the privileged telephony audio paths. For reliable caller-audible announcements, use a carrier-supported announcement service or SIP/PBX/IVR route.
+The preview follows the requested sequence: `Welcome I'm {name} from {company} Company`, the saved message, then `Bye bye.`. If an imported or recorded audio file is selected, it plays by itself with no added speech. Both preview modes are local to the phone.
+
+**Caller-audible announcements, automatic hang-up and WhatsApp sending still require a configured SIP/PBX provider and secured backend.** The selected provider has not yet been specified, so those server-side actions are not connected. Android's public SDK does not expose generic cellular uplink injection for third-party apps.

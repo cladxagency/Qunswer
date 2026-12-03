@@ -37,3 +37,16 @@ Do not embed permanent Cloud API tokens in the APK or website. A production Clou
 - User can pause automation instantly.
 - WhatsApp message delivery is verified by provider callback, not inferred from opening the app.
 - Call logs and recordings remain local unless the user explicitly enables a cloud service.
+
+
+## Qunswer 0.2.0 default dialer implementation
+
+The Android app now declares an `InCallService`, an `ACTION_DIAL` activity and a full-screen call activity. On Android 10+, the user can explicitly grant the `ROLE_DIALER` role from the app. When Telecom binds the service, Qunswer displays incoming/ongoing call UI with answer, reject, mute and elapsed-time controls, and records completed calls in the local Room database.
+
+The app posts a high-importance call notification with a full-screen intent. On Android 14+, users may need to grant full-screen notification access in system settings; notification permission must also be enabled on Android 13+. If those permissions are denied, Android may show only a limited alert or suppress the notification UI.
+
+The written-message preview is sequenced as three TTS segments: `Welcome I'm {name} from {company} Company`, the saved user message, then `Bye bye.` The message segment uses Arabic TTS when Arabic script is detected; the fixed greeting and sign-off use English TTS. If an imported or recorded audio file is selected, preview plays that file alone and does not prepend or append speech. Clearing the selected audio returns to text mode.
+
+**Still requires provider setup:** Qunswer's Android `InCallService` manages SIM call controls, but Android does not expose a supported public API for injecting arbitrary app audio into a cellular call's uplink. The caller-audible automatic announcement, automatic hang-up after playback and provider callbacks must be implemented in the chosen SIP/PBX service. No SIP provider has been selected or credentials configured in this project yet. Do not describe the local preview as caller-audible.
+
+Real-device verification is still required for default-dialer role eligibility, lock-screen full-screen presentation, dual-SIM behavior, call waiting, Bluetooth/audio routes, manufacturer background restrictions and call history on the user's target phone.

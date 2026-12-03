@@ -9,6 +9,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "call_history")
 data class CallHistoryEntity(
@@ -26,6 +27,9 @@ data class CallHistoryEntity(
 interface CallHistoryDao {
     @Query("SELECT * FROM call_history ORDER BY startedAt DESC")
     suspend fun all(): List<CallHistoryEntity>
+
+    @Query("SELECT * FROM call_history ORDER BY startedAt DESC")
+    fun observeAll(): Flow<List<CallHistoryEntity>>
 
     @Insert
     suspend fun insert(item: CallHistoryEntity)

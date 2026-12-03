@@ -1,16 +1,26 @@
-# Release checklist
+# Release checklist — Qunswer 0.2.0
 
-- [ ] Confirm app compiles in GitHub Actions
+- [ ] Confirm Android Gradle build succeeds in GitHub Actions
 - [ ] Install APK on a physical Android device
-- [ ] Verify profile persists after force-stop/reboot
-- [ ] Verify audio import for MP3/M4A/WAV samples
+- [ ] Verify profile name, company and text persist after force-stop/reboot
+- [ ] Verify save button success and failure states
+- [ ] Verify text preview order: English greeting, user message, English sign-off
+- [ ] Verify Arabic message segment uses installed Arabic TTS voice
+- [ ] Verify imported audio plays alone with no added speech
 - [ ] Verify microphone permission is requested only after tapping Record
-- [ ] Verify recording stop/release and playback lifecycle
+- [ ] Verify recording finalization, private storage persistence and playback lifecycle
 - [ ] Verify export ZIP can be reopened and imported
 - [ ] Verify imported backup leaves automation OFF
-- [ ] Verify no personal data is uploaded to GitHub/Cloudflare
-- [ ] Complete default-dialer UX before requesting ROLE_DIALER
-- [ ] Prove caller-audible audio path on two phones, multiple OEMs
-- [ ] Implement WhatsApp Cloud API on backend or manual handoff
+- [ ] Request ROLE_DIALER on Android 10+ and confirm Android accepts Qunswer as default phone app
+- [ ] Test ACTION_DIAL and outgoing dial pad
+- [ ] Test incoming call screen while locked, screen on, and app in foreground
+- [ ] Test Answer, Decline, Mute, End call and elapsed timer
+- [ ] Test notification permission and Android 14+ full-screen intent permission
+- [ ] Verify completed calls appear in local history after returning to Qunswer
+- [ ] Test dual-SIM, call waiting, Bluetooth and manufacturer background restrictions
+- [ ] Confirm no personal data is uploaded to GitHub/Cloudflare
+- [ ] Select SIP/PBX provider and configure server-side announcement, call hang-up and webhooks
+- [ ] Prove caller-audible audio path on two phones and multiple supported networks
+- [ ] Implement WhatsApp Business Platform on a secured backend or manual handoff
 - [ ] Review Play policy, privacy policy, Data safety and permissions
 - [ ] Create signed AAB for Play; keep signing key securely backed up
