@@ -17,6 +17,9 @@ object CallSessionStore {
     private val _connectedAtElapsed = MutableStateFlow(0L)
     val connectedAtElapsed = _connectedAtElapsed.asStateFlow()
 
+    private val _autoAnswerCountdown = MutableStateFlow(0)
+    val autoAnswerCountdown = _autoAnswerCountdown.asStateFlow()
+
     @Volatile private var service: QunswerInCallService? = null
 
     internal fun attach(owner: QunswerInCallService) { service = owner }
@@ -28,10 +31,15 @@ object CallSessionStore {
     }
     internal fun setConnectedAt(value: Long) { _connectedAtElapsed.value = value }
     internal fun setMutedState(value: Boolean) { _muted.value = value }
+    internal fun setAutoAnswerCountdown(value: Int) { _autoAnswerCountdown.value = value.coerceAtLeast(0) }
 
-    fun answer() { _activeCall.value.call?.answer(0) }
+    fun answer() {
+        val call = _activeCall.value.call ?: return
+        service?.answerManually(call) ?: call.answer(0)
+    }
     fun reject() {
         val call = _activeCall.value.call ?: return
+        service?.cancelAutoAnswer(call)
         service?.markRejected(call)
         call.reject(false, null)
     }

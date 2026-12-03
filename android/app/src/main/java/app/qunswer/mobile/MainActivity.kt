@@ -322,7 +322,7 @@ private fun QunswerApp() {
                                         settings.setEnabled(value)
                                         check(settings.enabled.first() == value) { "The saved setting could not be verified." }
                                     }.onSuccess {
-                                        notice = if (value) "Automation preference saved as ON. SIM call UI requires Qunswer as default phone app; caller-audible announcements require the PBX route." else "Automation preference saved as OFF."
+                                        notice = if (value) "Automation ON: incoming calls wait 10 seconds for your manual answer, then Qunswer answers if the call is still ringing." else "Automation OFF: incoming calls will not be auto-answered."
                                     }.onFailure { notice = "Could not save automation setting: ${it.message}" }
                                 }
                             },
@@ -330,7 +330,7 @@ private fun QunswerApp() {
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(if (enabled) "ON" else "OFF", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                        Text("This switch saves your automation preference. It does not auto-answer SIM calls; automatic announcements require a configured SIP/PBX route.",
+                        Text("When ON, Qunswer waits 10 seconds for a manual answer. If you do not answer or reject and the call is still ringing, Qunswer answers automatically. When OFF, auto-answer is disabled. Caller-audible announcements still require a configured SIP/PBX route.",
                             color = Color.Gray, fontSize = 11.sp)
                     }
                 }

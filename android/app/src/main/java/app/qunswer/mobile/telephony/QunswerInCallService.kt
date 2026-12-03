@@ -6,6 +6,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.telecom.Call
 import android.telecom.InCallService
@@ -14,22 +16,28 @@ import app.qunswer.mobile.IncomingCallActivity
 import app.qunswer.mobile.R
 import app.qunswer.mobile.data.CallHistoryEntity
 import app.qunswer.mobile.data.QunswerDatabase
+import app.qunswer.mobile.data.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import java.util.concurrent.ConcurrentHashMap
 
 class QunswerInCallService : InCallService() {
     private data class CallRecord(
         val startedAt: Long,
         var connectedAtElapsed: Long = 0L,
-        var outcome: String = "missed"
+        var outcome: String = "missed",
+        var autoAnswerTriggered: Boolean = false
     )
 
     private val records = ConcurrentHashMap<Call, CallRecord>()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val callbacks = ConcurrentHashMap<Call, Call.Callback>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val autoAnswerTasks = ConcurrentHashMap<Call, Runnable>()
+    private val pendingAutoAnswerChecks = ConcurrentHashMap.newKeySet<Call>()
 
     override fun onCreate() {
         super.onCreate()
@@ -49,18 +57,21 @@ class QunswerInCallService : InCallService() {
         }
         CallSessionStore.publish(call)
         CallSessionStore.setMutedState(false)
+        CallSessionStore.setAutoAnswerCountdown(0)
 
         val callback = object : Call.Callback() {
             override fun onStateChanged(call: Call, state: Int) {
                 when (state) {
+                    Call.STATE_RINGING -> startAutoAnswerCountdown(call)
                     Call.STATE_ACTIVE -> {
+                        cancelAutoAnswer(call)
                         records[call]?.apply {
                             if (connectedAtElapsed == 0L) connectedAtElapsed = SystemClock.elapsedRealtime()
-                            outcome = "answered"
+                            outcome = if (autoAnswerTriggered) "auto_answered" else "answered"
                         }
                         CallSessionStore.setConnectedAt(records[call]?.connectedAtElapsed ?: SystemClock.elapsedRealtime())
                     }
-                    Call.STATE_DISCONNECTED -> Unit
+                    else -> cancelAutoAnswer(call)
                 }
                 CallSessionStore.publish(call)
                 showCallNotification(call)
@@ -68,7 +79,68 @@ class QunswerInCallService : InCallService() {
         }
         callbacks[call] = callback
         call.registerCallback(callback)
+        if (call.state == Call.STATE_RINGING) startAutoAnswerCountdown(call)
         showCallNotification(call)
+    }
+
+    /** Called by the Answer button; cancel the timer before asking Telecom to answer. */
+    internal fun answerManually(call: Call) {
+        cancelAutoAnswer(call)
+        if (call.state == Call.STATE_RINGING) call.answer(0)
+    }
+
+    internal fun cancelAutoAnswer(call: Call) {
+        pendingAutoAnswerChecks.remove(call)
+        autoAnswerTasks.remove(call)?.let { runnable -> mainHandler.removeCallbacks(runnable) }
+        CallSessionStore.setAutoAnswerCountdown(0)
+    }
+
+    private fun startAutoAnswerCountdown(call: Call) {
+        if (call.state != Call.STATE_RINGING || autoAnswerTasks.containsKey(call)) return
+        if (!pendingAutoAnswerChecks.add(call)) return
+
+        // Start the 10-second window from the incoming-call event, not after storage reads.
+        val deadline = SystemClock.elapsedRealtime() + AUTO_ANSWER_DELAY_MS
+        serviceScope.launch {
+            val enabled = runCatching {
+                SettingsStore(applicationContext).enabled.first()
+            }.getOrDefault(false)
+            mainHandler.post {
+                // A manual answer/reject removes this pending marker and wins the race.
+                if (!pendingAutoAnswerChecks.remove(call)) return@post
+                if (!enabled || call.state != Call.STATE_RINGING || records[call] == null) return@post
+                if (autoAnswerTasks.containsKey(call)) return@post
+                scheduleAutoAnswer(call, deadline)
+            }
+        }
+    }
+
+    private fun scheduleAutoAnswer(call: Call, deadline: Long) {
+        lateinit var task: Runnable
+        task = Runnable {
+            if (call.state != Call.STATE_RINGING || records[call] == null) {
+                autoAnswerTasks.remove(call)
+                CallSessionStore.setAutoAnswerCountdown(0)
+                return@Runnable
+            }
+            val remainingMs = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            val remainingSeconds = ((remainingMs + 999L) / 1000L).toInt()
+            CallSessionStore.setAutoAnswerCountdown(remainingSeconds)
+            if (remainingMs == 0L) {
+                autoAnswerTasks.remove(call)
+                records[call]?.autoAnswerTriggered = true
+                records[call]?.outcome = "auto_answered"
+                if (call.state == Call.STATE_RINGING) call.answer(0)
+                CallSessionStore.setAutoAnswerCountdown(0)
+            } else {
+                mainHandler.postDelayed(task, minOf(1000L, remainingMs))
+            }
+        }
+        autoAnswerTasks[call] = task
+        CallSessionStore.setAutoAnswerCountdown(
+            (((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L) + 999L) / 1000L).toInt()
+        )
+        mainHandler.post(task)
     }
 
     internal fun markRejected(call: Call) {
@@ -78,6 +150,7 @@ class QunswerInCallService : InCallService() {
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
         callbacks.remove(call)?.let { runCatching { call.unregisterCallback(it) } }
+        cancelAutoAnswer(call)
         val record = records.remove(call)
         val number = call.details.handle?.schemeSpecificPart.orEmpty()
         val displayName = call.details.callerDisplayName.orEmpty()
@@ -103,6 +176,7 @@ class QunswerInCallService : InCallService() {
             CallSessionStore.publish(null)
             CallSessionStore.setConnectedAt(0L)
             CallSessionStore.setMutedState(false)
+            CallSessionStore.setAutoAnswerCountdown(0)
         }
         getSystemService(NotificationManager::class.java).cancel(CALL_NOTIFICATION_ID)
     }
@@ -160,6 +234,8 @@ class QunswerInCallService : InCallService() {
     }
 
     companion object {
+        private const val AUTO_ANSWER_DELAY_SECONDS = 10
+        private const val AUTO_ANSWER_DELAY_MS = AUTO_ANSWER_DELAY_SECONDS * 1000L
         private const val CALL_CHANNEL_ID = "qunswer_calls"
         private const val CALL_NOTIFICATION_ID = 7101
     }

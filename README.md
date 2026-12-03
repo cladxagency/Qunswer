@@ -55,7 +55,7 @@ WhatsApp automated sending is not implemented in this starter. Use WhatsApp Busi
 - Keep the keystore and passwords private. Never commit them into the repository.
 - A Google Play release should use an Android App Bundle (`.aab`) and Play App Signing.
 
-## What is implemented in 0.2.0
+## What is implemented in 0.2.1
 
 - Profile name, company name and text message saved and verified in DataStore
 - Automation preference saved and verified
@@ -66,6 +66,7 @@ WhatsApp automated sending is not implemented in this starter. Use WhatsApp Busi
 - `ACTION_DIAL` activity and outgoing dial pad
 - `InCallService` integration for Telecom-managed SIM calls
 - Full-screen incoming / ongoing call UI with Answer, Decline, Mute, End call and elapsed timer
+- Optional SIM auto-answer when Automation is ON: wait 10 seconds for manual Answer/Decline, then answer only if the call is still ringing
 - Completed SIM call history written to Room
 - Full-screen call notification and settings shortcut for Android 14+ access
 - JSON backup export/import of profile, settings, audio and call history
@@ -73,7 +74,7 @@ WhatsApp automated sending is not implemented in this starter. Use WhatsApp Busi
 
 ## Not implemented / not certified yet
 
-- Automatic answer of SIM calls based on the automation switch
+- Real-device verification of the 10-second SIM auto-answer behavior across supported Android/OEM devices
 - Playing app-generated TTS or imported audio into the SIM caller's uplink
 - SIP/PBX provider account and webhook integration (provider not selected yet)
 - PBX automatic announcement playback and hang-up after playback
@@ -85,7 +86,7 @@ These are intentionally not represented as working features. See `docs/TELEPHONY
 
 ## Current Android app scope
 
-Qunswer 0.2.0 can request the default phone role and provides Android Telecom's incoming and ongoing call UI. The user must grant the role and notification/full-screen access. The app can manually answer, reject, mute and end calls and logs them locally.
+Qunswer 0.2.1 can request the default phone role and provides Android Telecom's incoming and ongoing call UI. The user must grant the role and notification/full-screen access. The app can manually answer, reject, mute and end calls and logs them locally. When the Automation switch is ON, it gives the user 10 seconds to answer or reject an incoming SIM call; if it remains ringing, Qunswer requests answer automatically. With Automation OFF, it never auto-answers.
 
 The preview follows the requested sequence: `Welcome I'm {name} from {company} Company`, the saved message, then `Bye bye.`. If an imported or recorded audio file is selected, it plays by itself with no added speech. Both preview modes are local to the phone.
 

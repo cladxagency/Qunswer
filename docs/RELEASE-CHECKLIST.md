@@ -1,4 +1,4 @@
-# Release checklist — Qunswer 0.2.0
+# Release checklist — Qunswer 0.2.1
 
 - [ ] Confirm Android Gradle build succeeds in GitHub Actions
 - [ ] Install APK on a physical Android device

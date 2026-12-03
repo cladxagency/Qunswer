@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -85,6 +86,7 @@ private fun IncomingCallScreen(onCallFinished: () -> Unit) {
     val call = callSnapshot.call
     val muted by CallSessionStore.muted.collectAsState()
     val connectedAt by CallSessionStore.connectedAtElapsed.collectAsState()
+    val autoAnswerSeconds by CallSessionStore.autoAnswerCountdown.collectAsState()
     val state = call?.state
     val incoming = state == Call.STATE_RINGING
     val active = state == Call.STATE_ACTIVE
@@ -135,6 +137,15 @@ private fun IncomingCallScreen(onCallFinished: () -> Unit) {
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Medium
                     )
+                    if (incoming && autoAnswerSeconds > 0) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Auto-answer in ${autoAnswerSeconds}s · tap Answer to respond now",
+                            color = Color(0xFF9CB7BE),
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
 
                 if (incoming) {

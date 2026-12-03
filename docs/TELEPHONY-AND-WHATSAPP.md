@@ -39,9 +39,11 @@ Do not embed permanent Cloud API tokens in the APK or website. A production Clou
 - Call logs and recordings remain local unless the user explicitly enables a cloud service.
 
 
-## Qunswer 0.2.0 default dialer implementation
+## Qunswer 0.2.1 default dialer implementation
 
 The Android app now declares an `InCallService`, an `ACTION_DIAL` activity and a full-screen call activity. On Android 10+, the user can explicitly grant the `ROLE_DIALER` role from the app. When Telecom binds the service, Qunswer displays incoming/ongoing call UI with answer, reject, mute and elapsed-time controls, and records completed calls in the local Room database.
+
+When the Automation switch is ON, the service starts a 10-second window on an incoming ringing call. The Answer and Decline controls cancel that pending auto-answer; if the call is still ringing after the full 10 seconds, Qunswer calls Android Telecom `answer(0)`. With Automation OFF, no automatic answer is scheduled. This behavior is implemented in the app source but must be verified on physical devices and carrier/OEM combinations before production use.
 
 The app posts a high-importance call notification with a full-screen intent. On Android 14+, users may need to grant full-screen notification access in system settings; notification permission must also be enabled on Android 13+. If those permissions are denied, Android may show only a limited alert or suppress the notification UI.
 
