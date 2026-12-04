@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +20,8 @@ class SettingsStore(private val context: Context) {
         val replyText = stringPreferencesKey("reply_text")
         val audioPath = stringPreferencesKey("audio_path")
         val speechRate = floatPreferencesKey("speech_rate")
+        val audioMode = booleanPreferencesKey("audio_mode")
+        val autoAnswerDelaySeconds = intPreferencesKey("auto_answer_delay_seconds")
     }
 
     val enabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.enabled] ?: false }
@@ -27,6 +30,8 @@ class SettingsStore(private val context: Context) {
     val replyText: Flow<String> = context.dataStore.data.map { it[Keys.replyText] ?: "Thank you for calling. We will get back to you soon." }
     val audioPath: Flow<String> = context.dataStore.data.map { it[Keys.audioPath] ?: "" }
     val speechRate: Flow<Float> = context.dataStore.data.map { (it[Keys.speechRate] ?: 1.0f).coerceIn(0.5f, 2.0f) }
+    val audioMode: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[Keys.audioMode] ?: !prefs[Keys.audioPath].isNullOrBlank() }
+    val autoAnswerDelaySeconds: Flow<Int> = context.dataStore.data.map { (it[Keys.autoAnswerDelaySeconds] ?: 10).coerceIn(3, 60) }
 
     suspend fun saveProfile(profileName: String, companyName: String, replyText: String) =
         context.dataStore.edit { prefs ->
@@ -41,4 +46,6 @@ class SettingsStore(private val context: Context) {
     suspend fun setReplyText(value: String) = context.dataStore.edit { it[Keys.replyText] = value }
     suspend fun setAudioPath(value: String) = context.dataStore.edit { it[Keys.audioPath] = value }
     suspend fun setSpeechRate(value: Float) = context.dataStore.edit { it[Keys.speechRate] = value.coerceIn(0.5f, 2.0f) }
+    suspend fun setAudioMode(value: Boolean) = context.dataStore.edit { it[Keys.audioMode] = value }
+    suspend fun setAutoAnswerDelaySeconds(value: Int) = context.dataStore.edit { it[Keys.autoAnswerDelaySeconds] = value.coerceIn(3, 60) }
 }

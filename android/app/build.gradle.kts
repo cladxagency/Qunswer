@@ -13,11 +13,18 @@ android {
         applicationId = "app.qunswer.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.2.2"
+        versionCode = 5
+        versionName = "0.2.3"
     }
 
     signingConfigs {
+        create("stableDebug") {
+            storeFile = rootProject.file("keystore/qunswer-debug.keystore")
+            storeType = "PKCS12"
+            storePassword = "android"
+            keyAlias = "qunswerdebug"
+            keyPassword = "android"
+        }
         create("release") {
             val storePath = System.getenv("STORE_FILE")
             if (!storePath.isNullOrBlank()) {
@@ -30,6 +37,9 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("stableDebug")
+        }
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false

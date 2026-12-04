@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.telecom.Call
 import android.telecom.InCallService
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person as CompatPerson
 import app.qunswer.mobile.IncomingCallActivity
 import app.qunswer.mobile.R
 import app.qunswer.mobile.data.CallHistoryEntity
@@ -41,6 +42,7 @@ class QunswerInCallService : InCallService() {
     private val autoAnswerTasks = ConcurrentHashMap<Call, Runnable>()
     private val pendingAutoAnswerChecks = ConcurrentHashMap.newKeySet<Call>()
     private val autoAnswerWakeLocks = ConcurrentHashMap<Call, PowerManager.WakeLock>()
+    private val fullScreenShown = ConcurrentHashMap.newKeySet<Call>()
 
     override fun onCreate() {
         super.onCreate()
@@ -109,15 +111,16 @@ class QunswerInCallService : InCallService() {
             val power = getSystemService(PowerManager::class.java)
             val lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Qunswer:IncomingCallTimer")
             lock.setReferenceCounted(false)
-            lock.acquire(AUTO_ANSWER_DELAY_MS + 2_000L)
+            lock.acquire(62_000L)
             autoAnswerWakeLocks.put(call, lock)?.let { old -> runCatching { if (old.isHeld) old.release() } }
         }
-        // Start the 10-second window from the incoming-call event, not after storage reads.
-        val deadline = SystemClock.elapsedRealtime() + AUTO_ANSWER_DELAY_MS
+        // Anchor the countdown to the ring event, not to the completion of DataStore I/O.
+        val ringingAt = SystemClock.elapsedRealtime()
         serviceScope.launch {
-            val enabled = runCatching {
-                SettingsStore(applicationContext).enabled.first()
-            }.getOrDefault(false)
+            val settings = SettingsStore(applicationContext)
+            val enabled = runCatching { settings.enabled.first() }.getOrDefault(false)
+            val delaySeconds = runCatching { settings.autoAnswerDelaySeconds.first() }.getOrDefault(10).coerceIn(3, 60)
+            val deadline = ringingAt + delaySeconds * 1000L
             mainHandler.post {
                 // A manual answer/reject removes this pending marker and wins the race.
                 if (!pendingAutoAnswerChecks.remove(call)) return@post
@@ -169,6 +172,7 @@ class QunswerInCallService : InCallService() {
         super.onCallRemoved(call)
         callbacks.remove(call)?.let { runCatching { call.unregisterCallback(it) } }
         cancelAutoAnswer(call)
+        fullScreenShown.remove(call)
         val record = records.remove(call)
         val number = call.details.handle?.schemeSpecificPart.orEmpty()
         val displayName = call.details.callerDisplayName.orEmpty()
@@ -220,9 +224,9 @@ class QunswerInCallService : InCallService() {
             val channel = NotificationChannel(
                 CALL_CHANNEL_ID,
                 "Incoming and ongoing calls",
-                NotificationManager.IMPORTANCE_MAX
+                NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Shows Qunswer's full-screen incoming and ongoing call controls"
+                description = "Incoming call alerts and controls for Qunswer"
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -230,38 +234,98 @@ class QunswerInCallService : InCallService() {
     }
 
     private fun showCallNotification(call: Call) {
-        val handle = call.details.handle?.schemeSpecificPart.orEmpty()
-        val title = call.details.callerDisplayName?.takeIf { it.isNotBlank() } ?: handle.ifBlank { "Unknown caller" }
         val incoming = call.state == Call.STATE_RINGING
-        val screenIntent = Intent(this, IncomingCallActivity::class.java).apply {
-            action = Intent.ACTION_MAIN
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val screenPendingIntent = PendingIntent.getActivity(
-            this, CALL_NOTIFICATION_ID, screenIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = NotificationCompat.Builder(this, CALL_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_call_notification)
-            .setContentTitle(if (incoming) "Incoming call" else "Call in progress")
-            .setContentText(title)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setContentIntent(screenPendingIntent)
-            .setFullScreenIntent(if (incoming) screenPendingIntent else null, incoming)
-            .build()
+        val manager = getSystemService(NotificationManager::class.java)
         runCatching {
-            getSystemService(NotificationManager::class.java).notify(CALL_NOTIFICATION_ID, notification)
+            val handle = call.details.handle?.schemeSpecificPart.orEmpty()
+            val title = call.details.callerDisplayName?.takeIf { it.isNotBlank() } ?: handle.ifBlank { "Unknown caller" }
+            val screenIntent = Intent(this, IncomingCallActivity::class.java).apply {
+                action = Intent.ACTION_MAIN
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val screenPendingIntent = PendingIntent.getActivity(
+                this, CALL_NOTIFICATION_ID, screenIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            fun actionPendingIntent(action: String, requestCode: Int): PendingIntent = PendingIntent.getBroadcast(
+                this,
+                requestCode,
+                Intent(this, CallActionReceiver::class.java).setAction(action),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val declineIntent = actionPendingIntent(CallActionReceiver.ACTION_DECLINE, CALL_NOTIFICATION_ID + 1)
+            val answerIntent = actionPendingIntent(CallActionReceiver.ACTION_ANSWER, CALL_NOTIFICATION_ID + 2)
+            val endIntent = actionPendingIntent(CallActionReceiver.ACTION_END, CALL_NOTIFICATION_ID + 3)
+            val fullScreenAllowed = if (Build.VERSION.SDK_INT >= 34) {
+                runCatching { manager.canUseFullScreenIntent() }.getOrDefault(false)
+            } else true
+            val builder = NotificationCompat.Builder(this, CALL_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_call_notification)
+                .setContentTitle(if (incoming) "Incoming call" else "Call in progress")
+                .setContentText(title)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setContentIntent(screenPendingIntent)
+                .setOnlyAlertOnce(true)
+            if (incoming) {
+                if (fullScreenAllowed && fullScreenShown.add(call)) builder.setFullScreenIntent(screenPendingIntent, true)
+                val person = CompatPerson.Builder().setName(title).setImportant(true).build()
+                if (Build.VERSION.SDK_INT >= 31) {
+                    builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(person, declineIntent, answerIntent))
+                } else {
+                    builder.setColorized(true)
+                    builder.addAction(android.R.drawable.sym_action_call, "Answer", answerIntent)
+                    builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", declineIntent)
+                }
+            } else {
+                val person = CompatPerson.Builder().setName(title).setImportant(true).build()
+                if (Build.VERSION.SDK_INT >= 31) {
+                    builder.setStyle(NotificationCompat.CallStyle.forOngoingCall(person, endIntent))
+                } else {
+                    builder.setColorized(true)
+                    builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "End call", endIntent)
+                }
+            }
+            manager.notify(CALL_NOTIFICATION_ID, builder.build())
+        }.onFailure { error ->
+            // Never let notification styling failure take down Telecom's bound InCallService.
+            runCatching {
+                val fallbackIntent = PendingIntent.getActivity(
+                    this, CALL_NOTIFICATION_ID,
+                    Intent(this, IncomingCallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val fallback = NotificationCompat.Builder(this, CALL_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_call_notification)
+                    .setContentTitle(if (incoming) "Incoming call" else "Call in progress")
+                    .setContentText("Open Qunswer to manage this call")
+                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
+                    .setOngoing(true)
+                    .setContentIntent(fallbackIntent)
+                fun fallbackAction(action: String, requestCode: Int) = PendingIntent.getBroadcast(
+                    this, requestCode, Intent(this, CallActionReceiver::class.java).setAction(action),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                if (incoming) {
+                    fallback.addAction(android.R.drawable.sym_action_call, "Answer", fallbackAction(CallActionReceiver.ACTION_ANSWER, CALL_NOTIFICATION_ID + 2))
+                    fallback.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", fallbackAction(CallActionReceiver.ACTION_DECLINE, CALL_NOTIFICATION_ID + 1))
+                    val fullScreenAllowed = Build.VERSION.SDK_INT < 34 || runCatching { manager.canUseFullScreenIntent() }.getOrDefault(false)
+                    if (fullScreenAllowed) fallback.setFullScreenIntent(fallbackIntent, true)
+                } else {
+                    fallback.addAction(android.R.drawable.ic_menu_close_clear_cancel, "End call", fallbackAction(CallActionReceiver.ACTION_END, CALL_NOTIFICATION_ID + 3))
+                }
+                manager.notify(CALL_NOTIFICATION_ID, fallback.build())
+            }
+            android.util.Log.e("QunswerInCallService", "CALL_NOTIFICATION_FAILED", error)
         }
     }
 
     companion object {
-        private const val AUTO_ANSWER_DELAY_SECONDS = 10
-        private const val AUTO_ANSWER_DELAY_MS = AUTO_ANSWER_DELAY_SECONDS * 1000L
-        private const val CALL_CHANNEL_ID = "qunswer_calls_v2"
+        private const val CALL_CHANNEL_ID = "qunswer_calls_v3"
         private const val CALL_NOTIFICATION_ID = 7101
     }
 }

@@ -5,6 +5,7 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.app.role.RoleManager
 import android.telecom.TelecomManager
+import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.app.NotificationManager
@@ -76,7 +77,10 @@ private fun QunswerApp() {
     val savedReply by settings.replyText.collectAsState(initial = "Thank you for calling. We will get back to you soon.")
     val audioPath by settings.audioPath.collectAsState(initial = "")
     val speechRate by settings.speechRate.collectAsState(initial = 1.0f)
+    val audioMode by settings.audioMode.collectAsState(initial = audioPath.isNotBlank())
+    val autoAnswerDelay by settings.autoAnswerDelaySeconds.collectAsState(initial = 10)
     var speechRateDraft by remember(speechRate) { mutableFloatStateOf(speechRate) }
+    var autoAnswerDelayDraft by remember(autoAnswerDelay) { mutableFloatStateOf(autoAnswerDelay.toFloat()) }
 
     var name by remember(savedName) { mutableStateOf(savedName) }
     var company by remember(savedCompany) { mutableStateOf(savedCompany) }
@@ -89,6 +93,7 @@ private fun QunswerApp() {
     val ttsEngine = remember { mutableStateOf<TextToSpeech?>(null) }
     var notice by remember { mutableStateOf("Save your profile, then set Qunswer as the default phone app to manage SIM calls.") }
     var showSetupDialog by remember { mutableStateOf(false) }
+    var showDeviceGuide by remember { mutableStateOf(false) }
     var notificationsAllowed by remember { mutableStateOf(Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) }
     var fullScreenAllowed by remember { mutableStateOf(Build.VERSION.SDK_INT < 34 || (context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true)) }
     var isDefaultDialer by remember { mutableStateOf(isQunswerDefaultDialer(context)) }
@@ -108,6 +113,7 @@ private fun QunswerApp() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var saving by remember { mutableStateOf(false) }
+    var pendingCallNumber by remember { mutableStateOf("") }
     val history by db.calls().observeAll().collectAsState(initial = emptyList())
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
@@ -157,6 +163,16 @@ private fun QunswerApp() {
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notice = if (granted) "Call notifications allowed." else "Notifications are disabled; incoming call alerts may be limited."
     }
+    val directCallPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val numberToCall = pendingCallNumber
+        pendingCallNumber = ""
+        if (granted && numberToCall.isNotBlank()) {
+            runCatching {
+                (context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager)
+                    .placeCall(Uri.fromParts("tel", numberToCall, null), Bundle())
+            }.onFailure { notice = "Could not start call: ${it.message}" }
+        } else if (!granted) notice = "Phone permission was not granted."
+    }
 
 
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -174,6 +190,7 @@ private fun QunswerApp() {
                 scope.launch {
                     runCatching {
                         settings.setAudioPath(target.absolutePath)
+                        settings.setAudioMode(true)
                         check(settings.audioPath.first() == target.absolutePath) { "The selected audio path could not be saved." }
                     }.onSuccess { notice = "Audio imported and saved in private app storage." }
                         .onFailure { notice = "Audio imported but could not be saved: ${it.message}" }
@@ -221,6 +238,8 @@ private fun QunswerApp() {
                         put("replyText", savedReply)
                         put("automationEnabled", enabled)
                         put("speechRate", speechRate)
+                        put("audioMode", audioMode)
+                        put("autoAnswerDelaySeconds", autoAnswerDelay)
                         put("audioFileName", if (audioPath.isBlank()) "" else File(audioPath).name)
                         put("calls", JSONArray().apply {
                             history.forEach { item ->
@@ -283,8 +302,10 @@ private fun QunswerApp() {
                     settings.setCompanyName(obj.optString("companyName"))
                     settings.setReplyText(obj.optString("replyText"))
                     settings.setSpeechRate(obj.optDouble("speechRate", 1.0).toFloat().coerceIn(0.5f, 2.0f))
-                    settings.setEnabled(false) // Safety: imported backup never turns automation on.
+                    settings.setAutoAnswerDelaySeconds(obj.optInt("autoAnswerDelaySeconds", 10).coerceIn(3, 60))
                     val audioName = obj.optString("audioFileName")
+                    settings.setAudioMode(obj.optBoolean("audioMode", audioName.isNotBlank()))
+                    settings.setEnabled(false) // Safety: imported backup never turns automation on.
                     if (audioName.isNotBlank()) {
                         val restored = File(audioDir, File(audioName).name)
                         if (restored.exists()) settings.setAudioPath(restored.absolutePath)
@@ -344,7 +365,7 @@ private fun QunswerApp() {
                                         settings.setEnabled(value)
                                         check(settings.enabled.first() == value) { "The saved setting could not be verified." }
                                     }.onSuccess {
-                                        notice = if (value) "Automation ON: incoming calls wait 10 seconds for your manual answer, then Qunswer answers if the call is still ringing." else "Automation OFF: incoming calls will not be auto-answered."
+                                        notice = if (value) "Automation ON: incoming calls wait ${autoAnswerDelay} seconds for your manual answer, then Qunswer answers if the call is still ringing." else "Automation OFF: incoming calls will not be auto-answered."
                                     }.onFailure { notice = "Could not save automation setting: ${it.message}" }
                                 }
                             },
@@ -352,8 +373,24 @@ private fun QunswerApp() {
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(if (enabled) "ON" else "OFF", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                        Text("When ON, Qunswer waits 10 seconds for a manual answer. If you do not answer or reject and the call is still ringing, Qunswer answers automatically. When OFF, auto-answer is disabled. Caller-audible announcements still require a configured SIP/PBX route.",
+                        Text("When ON, Qunswer waits ${autoAnswerDelay} seconds for a manual answer. If the call is still ringing at the end of the countdown, it answers automatically. When OFF, auto-answer is disabled.",
                             color = Color.Gray, fontSize = 11.sp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Auto-answer delay", color = Color.White, fontWeight = FontWeight.Medium)
+                            Text("${autoAnswerDelayDraft.toInt()} sec", color = Electric, fontWeight = FontWeight.Bold)
+                        }
+                        Slider(
+                            value = autoAnswerDelayDraft,
+                            onValueChange = { autoAnswerDelayDraft = it },
+                            onValueChangeFinished = { scope.launch { settings.setAutoAnswerDelaySeconds(autoAnswerDelayDraft.toInt().coerceIn(3, 60)) } },
+                            valueRange = 3f..60f,
+                            steps = 56,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("3 sec", color = Color.Gray, fontSize = 10.sp)
+                            Text("60 sec", color = Color.Gray, fontSize = 10.sp)
+                        }
                     }
                 }
 
@@ -395,6 +432,9 @@ private fun QunswerApp() {
                         OutlinedButton(onClick = { showSetupDialog = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp)) {
                             Icon(Icons.Default.Tune, null); Spacer(Modifier.width(6.dp)); Text("Check call setup")
                         }
+                        OutlinedButton(onClick = { showDeviceGuide = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp)) {
+                            Icon(Icons.Default.SettingsSuggest, null); Spacer(Modifier.width(6.dp)); Text("Device background compatibility")
+                        }
                         OutlinedButton(onClick = { context.startActivity(Intent(context, DialerActivity::class.java)) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp)) {
                             Icon(Icons.Default.Dialpad, null); Spacer(Modifier.width(6.dp)); Text("Open dial pad")
                         }
@@ -435,11 +475,12 @@ private fun QunswerApp() {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("VOICE MESSAGE PREVIEW", color = Electric, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            if (audioPath.isNotBlank()) "Audio mode: the selected recording plays by itself. No spoken greeting or text is added."
+                            if (audioMode) "Audio mode: the selected recording plays by itself. No spoken greeting or text is added."
+                            else if (Regex("[\\u0600-\\u06FF]").containsMatchIn(reply)) "Arabic text mode: Egyptian Arabic greeting and sign-off with the message in Arabic (Egypt)."
                             else "Text mode: Welcome I'm {name} from {company} Company, then your message, then Bye bye.",
                             color = Color.Gray, fontSize = 11.sp
                         )
-                        if (audioPath.isBlank()) {
+                        if (!audioMode) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                                 Text("Speech speed", color = Color.White, fontWeight = FontWeight.Medium)
                                 Text("${String.format(Locale.US, "%.2f", speechRateDraft)}×", color = Electric, fontWeight = FontWeight.Bold)
@@ -460,7 +501,8 @@ private fun QunswerApp() {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button(onClick = {
                                 runCatching {
-                                    if (audioPath.isNotBlank()) {
+                                    if (audioMode) {
+                                        require(audioPath.isNotBlank()) { "Select or record an audio file first, or switch to text mode." }
                                         val audio = File(audioPath)
                                         require(audio.exists() && audio.isFile) { "The selected audio file is missing. Import or record it again." }
                                         voiceSequence?.stop()
@@ -486,9 +528,9 @@ private fun QunswerApp() {
                                         notice = "Playing the greeting, your message, and the sign-off on this phone."
                                     }
                                 }.onFailure { speaking = false; playing = false; notice = "Preview failed: ${it.message}" }
-                            }, enabled = !speaking && !playing && (audioPath.isNotBlank() || (ttsReady && reply.isNotBlank() && name.isNotBlank() && company.isNotBlank())), shape = RoundedCornerShape(30.dp),
+                            }, enabled = !speaking && !playing && (if (audioMode) audioPath.isNotBlank() else (ttsReady && reply.isNotBlank() && name.isNotBlank() && company.isNotBlank())), shape = RoundedCornerShape(30.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Black)) {
-                                Icon(if (audioPath.isNotBlank()) Icons.Default.PlayArrow else Icons.Default.RecordVoiceOver, null)
+                                Icon(if (audioMode) Icons.Default.PlayArrow else Icons.Default.RecordVoiceOver, null)
                                 Spacer(Modifier.width(6.dp)); Text("Preview message")
                             }
                             OutlinedButton(onClick = {
@@ -503,38 +545,51 @@ private fun QunswerApp() {
                                 Icon(Icons.Default.Stop, null); Text("Stop")
                             }
                         }
-                        Text(if (ttsReady) "Text preview uses the phone's installed English and Arabic speech voices." else ttsError.ifBlank { "Preparing the phone's speech engine…" }, color = Color.Gray, fontSize = 11.sp)
+                        Text(if (ttsReady) "Arabic text uses the best installed Arabic (Egypt) voice; a female voice is selected when the engine exposes one. English and other text use the English voice." else ttsError.ifBlank { "Preparing the phone's speech engine…" }, color = Color.Gray, fontSize = 11.sp)
                         HorizontalDivider(color = Color.DarkGray)
                         Text(if (audioPath.isBlank()) "No recording selected — text mode is active" else "Selected audio: ${File(audioPath).name}", color = Color.White, fontWeight = FontWeight.Medium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = { audioPicker.launch(arrayOf("audio/*")) }, shape = RoundedCornerShape(30.dp)) {
-                                Icon(Icons.Default.UploadFile, null); Spacer(Modifier.width(6.dp)); Text("Import audio")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = { audioPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(30.dp)) {
+                                Icon(Icons.Default.UploadFile, null); Spacer(Modifier.width(5.dp)); Text("Import")
                             }
-                            OutlinedButton(onClick = { micPermission.launch(Manifest.permission.RECORD_AUDIO) }, enabled = !recording, shape = RoundedCornerShape(30.dp)) {
-                                Icon(Icons.Default.Mic, null); Spacer(Modifier.width(6.dp)); Text("Record")
+                            OutlinedButton(onClick = { micPermission.launch(Manifest.permission.RECORD_AUDIO) }, enabled = !recording, modifier = Modifier.weight(1f), shape = RoundedCornerShape(30.dp)) {
+                                Icon(Icons.Default.Mic, null); Spacer(Modifier.width(5.dp)); Text("Record")
                             }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(onClick = {
                                 if (recording) {
-                                    runCatching { recorder?.stop() }.onFailure { notice = "Recording could not be finalized: ${it.message}" }
+                                    val finalized = runCatching { recorder?.stop() }.isSuccess
                                     runCatching { recorder?.release() }
                                     recorder = null
                                     recording = false
-                                    notice = "Recording saved and selected. Preview will play this recording only."
+                                    if (finalized) {
+                                        scope.launch { settings.setAudioMode(true) }
+                                        notice = "Recording saved and selected. Audio mode is active; preview will play this recording only."
+                                    } else {
+                                        scope.launch { settings.setAudioMode(false) }
+                                        notice = "Recording could not be finalized. Record a new message before using audio mode."
+                                    }
                                 }
-                            }, enabled = recording, shape = RoundedCornerShape(30.dp)) {
-                                Icon(Icons.Default.Stop, null); Text("Finish")
+                            }, enabled = recording, modifier = Modifier.weight(1f), shape = RoundedCornerShape(30.dp)) {
+                                Icon(Icons.Default.Stop, null); Spacer(Modifier.width(5.dp)); Text("Finish")
+                            }
+                            OutlinedButton(onClick = {
+                                if (audioMode) {
+                                    scope.launch { settings.setAudioMode(false); notice = "Text mode selected. Your saved audio file is kept." }
+                                } else if (audioPath.isNotBlank() && File(audioPath).exists()) {
+                                    scope.launch { settings.setAudioMode(true); notice = "Audio mode selected." }
+                                } else {
+                                    audioPicker.launch(arrayOf("audio/*"))
+                                    notice = "Choose an audio file to activate audio mode."
+                                }
+                            }, enabled = !recording, modifier = Modifier.weight(1.25f), shape = RoundedCornerShape(30.dp)) {
+                                Icon(if (audioMode) Icons.Default.TextFields else Icons.Default.GraphicEq, null)
+                                Spacer(Modifier.width(5.dp)); Text(if (audioMode) "Use text" else "Use audio")
                             }
                         }
                         if (audioPath.isNotBlank()) {
-                            OutlinedButton(onClick = {
-                                scope.launch {
-                                    runCatching { settings.setAudioPath("") }
-                                        .onSuccess { notice = "Audio selection cleared. Text message mode is active." }
-                                        .onFailure { notice = "Could not clear audio selection: ${it.message}" }
-                                }
-                            }, shape = RoundedCornerShape(30.dp)) {
-                                Icon(Icons.Default.Delete, null); Text("Use written message instead")
-                            }
+                            Text("Saved recording: ${File(audioPath).name}", color = Color.Gray, fontSize = 11.sp)
                         }
                     }
                 }
@@ -560,6 +615,31 @@ private fun QunswerApp() {
                                     Column(Modifier.weight(1f)) {
                                         Text(item.displayName.ifBlank { item.phoneNumber }, color = Color.White, fontWeight = FontWeight.SemiBold)
                                         Text("${item.outcome} · ${item.durationSeconds}s", color = Color.Gray, fontSize = 11.sp)
+                                        Text(item.phoneNumber, color = Color.Gray, fontSize = 10.sp)
+                                        Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(item.startedAt)), color = Cyan, fontSize = 10.sp)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = {
+                                            val number = item.phoneNumber.trim()
+                                            if (number.isBlank()) notice = "No phone number is available for this record."
+                                            else {
+                                                pendingCallNumber = number
+                                                if (context.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
+                                                    runCatching { (context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).placeCall(Uri.fromParts("tel", number, null), Bundle()) }
+                                                        .onFailure { notice = "Could not start call: ${it.message}" }
+                                                } else directCallPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
+                                            }
+                                        }, enabled = item.phoneNumber.isNotBlank()) {
+                                            Icon(Icons.Default.Call, contentDescription = "Call ${item.phoneNumber}", tint = Electric)
+                                        }
+                                        IconButton(onClick = {
+                                            val digits = normalizeWhatsAppNumber(item.phoneNumber)
+                                            if (digits == null) notice = "This phone number is not valid for WhatsApp. Use an international number with country code."
+                                            else runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits"))) }
+                                                .onFailure { notice = "Could not open WhatsApp: ${it.message}" }
+                                        }, enabled = item.phoneNumber.isNotBlank()) {
+                                            Icon(Icons.Default.Chat, contentDescription = "Open WhatsApp chat for ${item.phoneNumber}", tint = Cyan)
+                                        }
                                     }
                                     Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(item.startedAt)), color = Cyan, fontSize = 10.sp)
                                 }
@@ -593,7 +673,7 @@ private fun QunswerApp() {
                     SetupStatus("Default phone app", isDefaultDialer)
                     SetupStatus("Notifications", notificationsAllowed)
                     SetupStatus("Full-screen call alerts", fullScreenAllowed)
-                    Text("Android requires these system approvals to show Qunswer over the lock screen. Some approvals must be enabled in Android settings; the app cannot grant them silently.", color = Color.LightGray, fontSize = 12.sp)
+                    Text("Android requires these system approvals to show Qunswer over the lock screen. Some approvals must be enabled in Android settings; the app cannot grant them silently. Manufacturer battery controls may also need an optional adjustment.", color = Color.LightGray, fontSize = 12.sp)
                 }
             },
             confirmButton = {
@@ -615,6 +695,46 @@ private fun QunswerApp() {
                 }) { Text("Continue", color = Electric) }
             },
             dismissButton = { TextButton(onClick = { showSetupDialog = false }) { Text("Close", color = Color.LightGray) } }
+        )
+    }
+
+    if (showDeviceGuide) {
+        val manufacturer = (Build.MANUFACTURER.ifBlank { Build.BRAND }).replaceFirstChar { it.uppercase() }
+        val advice = when (Build.MANUFACTURER.lowercase(Locale.ROOT)) {
+            "samsung" -> "Samsung: Settings → Apps → Qunswer → Battery → Unrestricted. Also check Sleeping apps and ensure Qunswer is not placed in Deep sleeping apps."
+            "xiaomi", "redmi", "poco" -> "Xiaomi/Redmi/POCO: App info → Battery saver → No restrictions. If available, enable Autostart for Qunswer and lock it in Recents."
+            "oppo", "realme", "oneplus" -> "OPPO/realme/OnePlus: App battery management → Allow background activity / Auto launch. Menu names vary by OS version."
+            "vivo", "iqoo" -> "vivo/iQOO: Battery → Background power consumption management → allow Qunswer; enable Auto-start if the option exists."
+            "huawei", "honor" -> "Huawei/HONOR: App launch / App launch management → Manage manually → enable Auto-launch, Secondary launch and Run in background."
+            "google" -> "Google Pixel: App info → App battery usage → Allow background usage. Keep unrestricted battery access only if Android's call UI is still suppressed."
+            "sony" -> "Sony: Settings → Apps → Qunswer → App battery usage; allow background activity and confirm battery optimization is not restricting it."
+            "nokia", "hmd global" -> "Nokia/HMD: Battery settings → Battery optimization → Qunswer → Don't optimize, if available."
+            else -> "Open Qunswer App info → Battery. Allow background activity and select Unrestricted / No restrictions if the manufacturer provides that option."
+        }
+        AlertDialog(
+            onDismissRequest = { showDeviceGuide = false },
+            containerColor = Panel,
+            title = { Text("${manufacturer} background compatibility", color = Color.White) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(advice, color = Color.LightGray, fontSize = 13.sp)
+                    Text("These are optional manufacturer settings, not Android permissions. Qunswer cannot change them silently. Do not disable system security features or grant unrelated permissions.", color = Color.Gray, fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeviceGuide = false
+                    runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }
+                        .onFailure { notice = "Could not open app settings: ${it.message}" }
+                }) { Text("Open app settings", color = Electric) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showDeviceGuide = false
+                    runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                        .onFailure { notice = "Battery optimization settings are not available on this device." }
+                }) { Text("Battery settings", color = Color.LightGray) }
+            }
         )
     }
 }
@@ -642,5 +762,13 @@ private fun SectionTitle(text: String) {
 }
 
 @Suppress("DEPRECATION")
+private fun normalizeWhatsAppNumber(raw: String): String? {
+    var digits = raw.filter { it.isDigit() }
+    if (digits.startsWith("00")) digits = digits.drop(2)
+    // Egyptian local mobile numbers are normalized to the international 20 country code.
+    if (digits.length == 11 && digits.startsWith("01")) digits = "20" + digits.drop(1)
+    return digits.takeIf { it.length in 8..15 }
+}
+
 private fun createMediaRecorder(context: android.content.Context): MediaRecorder =
     if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()

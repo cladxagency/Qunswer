@@ -38,8 +38,11 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.qunswer.mobile.telephony.CallSessionStore
@@ -50,6 +53,11 @@ private val QunswerAqua = Color(0xFF00FFFF)
 private val QunswerBlack = Color(0xFF000000)
 
 class IncomingCallActivity : ComponentActivity() {
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (android.os.Build.VERSION.SDK_INT >= 27) {
@@ -114,15 +122,24 @@ private fun IncomingCallScreen(onCallFinished: () -> Unit) {
     MaterialTheme(colorScheme = darkColorScheme(primary = QunswerCyan, secondary = QunswerAqua, background = QunswerBlack)) {
         Surface(modifier = Modifier.fillMaxSize(), color = QunswerBlack) {
             Column(
-                modifier = Modifier.fillMaxSize().background(QunswerBlack),
+                modifier = Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(listOf(Color(0xFF08232A), Color(0xFF030809), QunswerBlack))
+                ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
                     Text("QUNSWER", color = QunswerCyan, fontSize = 13.sp, letterSpacing = 5.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(54.dp))
-                    Box(modifier = Modifier.size(116.dp).background(Color(0xFF10242A), CircleShape), contentAlignment = Alignment.Center) {
-                        Text(caller.take(1).uppercase(), color = QunswerAqua, fontSize = 48.sp, fontWeight = FontWeight.Light)
+                    Box(
+                        modifier = Modifier.size(124.dp).background(
+                            Brush.linearGradient(listOf(QunswerCyan, Color(0xFF12343D))), CircleShape
+                        ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(Modifier.size(116.dp).background(Color(0xFF071216), CircleShape), contentAlignment = Alignment.Center) {
+                            Text(caller.take(1).uppercase(), color = QunswerAqua, fontSize = 48.sp, fontWeight = FontWeight.Light)
+                        }
                     }
                     Spacer(Modifier.height(28.dp))
                     Text(caller, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
@@ -143,8 +160,8 @@ private fun IncomingCallScreen(onCallFinished: () -> Unit) {
                             else -> "Connecting…"
                         },
                         color = if (incoming) QunswerAqua else Color.LightGray,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Medium
+                        fontSize = if (active) 30.sp else 17.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                     if (incoming && autoAnswerSeconds > 0) {
                         Spacer(Modifier.height(10.dp))
@@ -193,7 +210,7 @@ private fun CallAction(label: String, color: Color, icon: @Composable () -> Unit
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(
             onClick = onClick,
-            modifier = Modifier.size(76.dp),
+            modifier = Modifier.size(84.dp).semantics { contentDescription = label },
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)

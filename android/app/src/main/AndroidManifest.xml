@@ -17,6 +17,11 @@
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:supportsRtl="true">
 
+        <receiver
+            android:name=".telephony.CallActionReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <activity
             android:name=".IncomingCallActivity"
             android:excludeFromRecents="true"

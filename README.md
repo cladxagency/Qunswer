@@ -20,7 +20,7 @@ WhatsApp automated sending is not implemented in this starter. Use WhatsApp Busi
 
 ## Build through GitHub UI (no Terminal / CMD)
 
-1. Download and extract `Qunswer-Complete-Project.zip` on your device/computer using the normal file manager.
+1. Download and extract `Qunswer-v0.2.3-OEM-CALL-UPDATE.zip` on your device/computer using the normal file manager.
 2. Create a new GitHub repository named `Qunswer` (empty repository, no README/license auto-generation).
 3. Open the repository → **Add file → Upload files**.
 4. Upload the extracted project contents (the folders `.github`, `android`, `website`, `docs`, plus root files). GitHub's web uploader does not unpack a ZIP archive; uploading only the ZIP leaves it as an archive in the repository.
@@ -52,7 +52,7 @@ WhatsApp automated sending is not implemented in this starter. Use WhatsApp Busi
   - `ANDROID_KEYSTORE_PASSWORD`
   - `ANDROID_KEY_ALIAS`
   - `ANDROID_KEY_PASSWORD`
-- Keep the keystore and passwords private. Never commit them into the repository.
+- Keep the **production release** keystore and passwords private; never commit them. The separate `android/keystore/qunswer-debug.keystore` is intentionally public and test-only so GitHub Actions debug builds retain the same signing identity. Never use that debug key for a production release.
 - A Google Play release should use an Android App Bundle (`.aab`) and Play App Signing.
 
 ## What is implemented in 0.2.2
@@ -84,10 +84,29 @@ WhatsApp automated sending is not implemented in this starter. Use WhatsApp Busi
 
 These are intentionally not represented as working features. See `docs/TELEPHONY-AND-WHATSAPP.md`.
 
-## Current Android app scope
+## Current Android app scope — 0.2.3
 
-Qunswer 0.2.2 can request the default phone role and provides Android Telecom's incoming and ongoing call UI. The user must grant the role and notification/full-screen access. The app can manually answer, reject, mute and end calls and logs them locally. When the Automation switch is ON, it gives the user 10 seconds to answer or reject an incoming SIM call; if it remains ringing, Qunswer requests answer automatically. With Automation OFF, it never auto-answers.
+Qunswer requests Android's default phone role and provides Telecom incoming/ongoing call UI. The user must grant the role and notification/full-screen access. Incoming-call notifications include Answer/Decline actions and ongoing notifications include End call. The call history has direct-call and WhatsApp handoff actions. A device-specific guide explains optional battery/background controls for major OEMs.
 
-The preview follows the requested sequence: `Welcome I'm {name} from {company} Company`, the saved message, then `Bye bye.`. If an imported or recorded audio file is selected, it plays by itself with no added speech. Both preview modes are local to the phone.
+When Automation is ON, the configurable 3–60 second window (default 10 seconds) allows manual Answer/Decline before Qunswer requests auto-answer. Manual actions cancel the timer. With Automation OFF, it never auto-answers.
+
+The preview follows the English sequence `Welcome I'm {name} from {company} Company`, the saved message, then `Bye bye.`. Arabic text uses an Egyptian Arabic greeting and sign-off with the user's message in Arabic; a female Egyptian voice is selected only when the installed TTS engine exposes one. If Audio mode is selected, the imported or recorded file plays alone. Both preview modes are local to the phone.
 
 **Caller-audible announcements, automatic hang-up and WhatsApp sending still require a configured SIP/PBX provider and secured backend.** The selected provider has not yet been specified, so those server-side actions are not connected. Android's public SDK does not expose generic cellular uplink injection for third-party apps.
+
+
+## Qunswer 0.2.3
+
+Debug certificate SHA-256: `5B:8B:1B:3B:85:33:7B:8D:C1:7C:04:61:A4:72:7F:F1:74:FA:87:E5:8C:16:98:0E:5C:D0:C2:23:9D:E2:11:A8`.
+
+- Adds a configurable auto-answer delay (3–60 seconds, default 10 seconds), persisted and included in backup exports.
+- Adds explicit Text / Audio mode selection next to the recording Finish control. Imported and recorded audio is retained when switching back to text mode.
+- Arabic text preview uses an Egyptian Arabic greeting and sign-off and requests the best installed `ar-EG` voice; it selects a female-labelled Egyptian voice when the installed TTS engine exposes one. Android TTS engines do not guarantee a female voice on every device.
+- Adds call and WhatsApp actions to each call-history row. WhatsApp links use international phone format; Egyptian local mobile numbers are normalized to +20.
+- Adds Answer / Decline actions to the incoming-call notification and an End call action while active. Full-screen call UI still depends on Android notification/full-screen permission and OEM policy.
+- Adds manufacturer-specific guidance for background/battery settings. These settings are optional and must be changed by the user; Qunswer does not silently bypass OEM restrictions.
+- Uses a stable, test-only debug signing key so subsequent GitHub Actions debug APK builds have the same signing identity. The key is public and must never be used for production release signing. The first install after switching from an older, differently signed debug APK may require uninstalling the old package after exporting its backup.
+
+### Cellular audio limitation
+
+A default dialer `InCallService` can manage Telecom call controls, but public Android APIs do not provide a supported way for an ordinary app to inject a custom recording or TTS stream into the cellular call uplink. Local preview audio is not heard by the remote caller. A caller-audible greeting followed by hang-up exactly three seconds after playback must be implemented through a SIP/PBX/IVR media path. No provider or credentials are configured in this project, so that behavior is not falsely marked as implemented.

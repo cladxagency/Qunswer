@@ -62,3 +62,16 @@ Real-device verification is still required for default-dialer role eligibility, 
 - Text-to-speech preview speed is adjustable from 0.5× to 2.0× and is stored in DataStore and backup archives.
 - Call setup status is checked on app resume. Android permissions that require Settings approval are explained and opened through their official settings screen; the app does not attempt to silently grant them.
 - The Android app itself has no internet/network permission and its call control, local settings, recordings and notification flow do not depend on DNS. Downloading cloud TTS voice data, if selected in the phone's system TTS engine, remains a system-level network operation.
+
+
+## Qunswer 0.2.3 updates
+
+- Incoming-call notifications now include Answer and Decline actions, and ongoing-call notifications include End call. Full-screen activity is requested only when Android reports that the app is allowed to use full-screen intents.
+- The notification channel ID is versioned to `qunswer_calls_v3` so Android creates a fresh channel with the updated call category and importance. Users can still manually lower notification importance in system settings.
+- The auto-answer delay is read from DataStore for each incoming call (3–60 seconds, default 10). The partial wake lock is time-limited and released on state change, user action or timeout.
+- Manufacturer guidance is shown for common background restrictions. It is informational; the app cannot bypass OEM policy or silently enable autostart/battery settings.
+- Debug builds use a stable public test key to avoid a different signature on each ephemeral GitHub runner. A one-time uninstall may be needed when moving from an APK signed by the previous ephemeral debug key. Production release signing remains separate.
+- Arabic text preview builds the entire phrase in Egyptian Arabic and prefers a female-labelled `ar-EG` voice when the installed engine exposes one. Android does not provide a portable guarantee that every TTS engine supplies a female Egyptian voice.
+- Call-history rows now offer direct call initiation (with runtime permission if needed) and a WhatsApp handoff via `wa.me`.
+
+The cellular uplink restriction remains unchanged: there is no supported public Android API for injecting an app's TTS/audio into an ordinary SIM call. The required announcement + three-second post-playback hang-up must be implemented in a SIP/PBX/IVR call flow.
