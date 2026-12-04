@@ -91,8 +91,13 @@ private fun IncomingCallScreen(onCallFinished: () -> Unit) {
     val incoming = state == Call.STATE_RINGING
     val active = state == Call.STATE_ACTIVE
 
-    LaunchedEffect(call) {
-        if (call == null) onCallFinished()
+    // Full-screen notification delivery and Telecom's state publication can race on cold start.
+    // Do not finish on the first empty snapshot; wait briefly for onCallAdded() to publish the call.
+    LaunchedEffect(callSnapshot.revision) {
+        if (call == null) {
+            delay(5000L)
+            if (CallSessionStore.activeCall.value.call == null) onCallFinished()
+        }
     }
 
     val elapsedSeconds by produceState(initialValue = 0L, call, connectedAt, active) {
@@ -121,6 +126,10 @@ private fun IncomingCallScreen(onCallFinished: () -> Unit) {
                     }
                     Spacer(Modifier.height(28.dp))
                     Text(caller, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    if (call == null) {
+                        Spacer(Modifier.height(12.dp))
+                        Text("Preparing incoming call…", color = Color.LightGray, fontSize = 14.sp)
+                    }
                     if (caller != number && number.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
                         Text(number, color = Color.LightGray, fontSize = 15.sp)

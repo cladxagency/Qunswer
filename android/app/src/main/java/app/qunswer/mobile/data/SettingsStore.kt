@@ -3,6 +3,7 @@ package app.qunswer.mobile.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -17,6 +18,7 @@ class SettingsStore(private val context: Context) {
         val companyName = stringPreferencesKey("company_name")
         val replyText = stringPreferencesKey("reply_text")
         val audioPath = stringPreferencesKey("audio_path")
+        val speechRate = floatPreferencesKey("speech_rate")
     }
 
     val enabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.enabled] ?: false }
@@ -24,6 +26,7 @@ class SettingsStore(private val context: Context) {
     val companyName: Flow<String> = context.dataStore.data.map { it[Keys.companyName] ?: "" }
     val replyText: Flow<String> = context.dataStore.data.map { it[Keys.replyText] ?: "Thank you for calling. We will get back to you soon." }
     val audioPath: Flow<String> = context.dataStore.data.map { it[Keys.audioPath] ?: "" }
+    val speechRate: Flow<Float> = context.dataStore.data.map { (it[Keys.speechRate] ?: 1.0f).coerceIn(0.5f, 2.0f) }
 
     suspend fun saveProfile(profileName: String, companyName: String, replyText: String) =
         context.dataStore.edit { prefs ->
@@ -37,4 +40,5 @@ class SettingsStore(private val context: Context) {
     suspend fun setCompanyName(value: String) = context.dataStore.edit { it[Keys.companyName] = value }
     suspend fun setReplyText(value: String) = context.dataStore.edit { it[Keys.replyText] = value }
     suspend fun setAudioPath(value: String) = context.dataStore.edit { it[Keys.audioPath] = value }
+    suspend fun setSpeechRate(value: Float) = context.dataStore.edit { it[Keys.speechRate] = value.coerceIn(0.5f, 2.0f) }
 }

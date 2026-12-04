@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.telecom.Call
 import android.telecom.InCallService
@@ -33,11 +34,13 @@ class QunswerInCallService : InCallService() {
     )
 
     private val records = ConcurrentHashMap<Call, CallRecord>()
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceJob = SupervisorJob()
+    private val serviceScope = CoroutineScope(serviceJob + Dispatchers.IO)
     private val callbacks = ConcurrentHashMap<Call, Call.Callback>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val autoAnswerTasks = ConcurrentHashMap<Call, Runnable>()
     private val pendingAutoAnswerChecks = ConcurrentHashMap.newKeySet<Call>()
+    private val autoAnswerWakeLocks = ConcurrentHashMap<Call, PowerManager.WakeLock>()
 
     override fun onCreate() {
         super.onCreate()
@@ -92,6 +95,7 @@ class QunswerInCallService : InCallService() {
     internal fun cancelAutoAnswer(call: Call) {
         pendingAutoAnswerChecks.remove(call)
         autoAnswerTasks.remove(call)?.let { runnable -> mainHandler.removeCallbacks(runnable) }
+        autoAnswerWakeLocks.remove(call)?.let { lock -> runCatching { if (lock.isHeld) lock.release() } }
         CallSessionStore.setAutoAnswerCountdown(0)
     }
 
@@ -99,6 +103,15 @@ class QunswerInCallService : InCallService() {
         if (call.state != Call.STATE_RINGING || autoAnswerTasks.containsKey(call)) return
         if (!pendingAutoAnswerChecks.add(call)) return
 
+        // Keep the CPU awake briefly so the 10-second manual-answer window also advances
+        // while the display is off and the device enters idle.
+        runCatching {
+            val power = getSystemService(PowerManager::class.java)
+            val lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Qunswer:IncomingCallTimer")
+            lock.setReferenceCounted(false)
+            lock.acquire(AUTO_ANSWER_DELAY_MS + 2_000L)
+            autoAnswerWakeLocks.put(call, lock)?.let { old -> runCatching { if (old.isHeld) old.release() } }
+        }
         // Start the 10-second window from the incoming-call event, not after storage reads.
         val deadline = SystemClock.elapsedRealtime() + AUTO_ANSWER_DELAY_MS
         serviceScope.launch {
@@ -108,7 +121,10 @@ class QunswerInCallService : InCallService() {
             mainHandler.post {
                 // A manual answer/reject removes this pending marker and wins the race.
                 if (!pendingAutoAnswerChecks.remove(call)) return@post
-                if (!enabled || call.state != Call.STATE_RINGING || records[call] == null) return@post
+                if (!enabled || call.state != Call.STATE_RINGING || records[call] == null) {
+                    autoAnswerWakeLocks.remove(call)?.let { lock -> runCatching { if (lock.isHeld) lock.release() } }
+                    return@post
+                }
                 if (autoAnswerTasks.containsKey(call)) return@post
                 scheduleAutoAnswer(call, deadline)
             }
@@ -120,6 +136,7 @@ class QunswerInCallService : InCallService() {
         task = Runnable {
             if (call.state != Call.STATE_RINGING || records[call] == null) {
                 autoAnswerTasks.remove(call)
+                autoAnswerWakeLocks.remove(call)?.let { lock -> runCatching { if (lock.isHeld) lock.release() } }
                 CallSessionStore.setAutoAnswerCountdown(0)
                 return@Runnable
             }
@@ -128,6 +145,7 @@ class QunswerInCallService : InCallService() {
             CallSessionStore.setAutoAnswerCountdown(remainingSeconds)
             if (remainingMs == 0L) {
                 autoAnswerTasks.remove(call)
+                autoAnswerWakeLocks.remove(call)?.let { lock -> runCatching { if (lock.isHeld) lock.release() } }
                 records[call]?.autoAnswerTriggered = true
                 records[call]?.outcome = "auto_answered"
                 if (call.state == Call.STATE_RINGING) call.answer(0)
@@ -187,6 +205,12 @@ class QunswerInCallService : InCallService() {
     }
 
     override fun onDestroy() {
+        autoAnswerTasks.values.forEach { task -> mainHandler.removeCallbacks(task) }
+        autoAnswerTasks.clear()
+        pendingAutoAnswerChecks.clear()
+        autoAnswerWakeLocks.values.forEach { lock -> runCatching { if (lock.isHeld) lock.release() } }
+        autoAnswerWakeLocks.clear()
+        serviceJob.cancel()
         CallSessionStore.detach(this)
         super.onDestroy()
     }
@@ -196,7 +220,7 @@ class QunswerInCallService : InCallService() {
             val channel = NotificationChannel(
                 CALL_CHANNEL_ID,
                 "Incoming and ongoing calls",
-                NotificationManager.IMPORTANCE_HIGH
+                NotificationManager.IMPORTANCE_MAX
             ).apply {
                 description = "Shows Qunswer's full-screen incoming and ongoing call controls"
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
@@ -210,7 +234,8 @@ class QunswerInCallService : InCallService() {
         val title = call.details.callerDisplayName?.takeIf { it.isNotBlank() } ?: handle.ifBlank { "Unknown caller" }
         val incoming = call.state == Call.STATE_RINGING
         val screenIntent = Intent(this, IncomingCallActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            action = Intent.ACTION_MAIN
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val screenPendingIntent = PendingIntent.getActivity(
             this, CALL_NOTIFICATION_ID, screenIntent,
@@ -226,7 +251,7 @@ class QunswerInCallService : InCallService() {
             .setOngoing(true)
             .setAutoCancel(false)
             .setContentIntent(screenPendingIntent)
-            .setFullScreenIntent(screenPendingIntent, true)
+            .setFullScreenIntent(if (incoming) screenPendingIntent else null, incoming)
             .build()
         runCatching {
             getSystemService(NotificationManager::class.java).notify(CALL_NOTIFICATION_ID, notification)
@@ -236,7 +261,7 @@ class QunswerInCallService : InCallService() {
     companion object {
         private const val AUTO_ANSWER_DELAY_SECONDS = 10
         private const val AUTO_ANSWER_DELAY_MS = AUTO_ANSWER_DELAY_SECONDS * 1000L
-        private const val CALL_CHANNEL_ID = "qunswer_calls"
+        private const val CALL_CHANNEL_ID = "qunswer_calls_v2"
         private const val CALL_NOTIFICATION_ID = 7101
     }
 }

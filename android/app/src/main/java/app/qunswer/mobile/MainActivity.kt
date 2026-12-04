@@ -4,6 +4,7 @@ import android.Manifest
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.app.role.RoleManager
+import android.telecom.TelecomManager
 import android.content.Intent
 import android.provider.Settings
 import android.app.NotificationManager
@@ -26,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -72,6 +75,8 @@ private fun QunswerApp() {
     val savedCompany by settings.companyName.collectAsState(initial = "")
     val savedReply by settings.replyText.collectAsState(initial = "Thank you for calling. We will get back to you soon.")
     val audioPath by settings.audioPath.collectAsState(initial = "")
+    val speechRate by settings.speechRate.collectAsState(initial = 1.0f)
+    var speechRateDraft by remember(speechRate) { mutableFloatStateOf(speechRate) }
 
     var name by remember(savedName) { mutableStateOf(savedName) }
     var company by remember(savedCompany) { mutableStateOf(savedCompany) }
@@ -83,11 +88,26 @@ private fun QunswerApp() {
     var ttsError by remember { mutableStateOf("") }
     val ttsEngine = remember { mutableStateOf<TextToSpeech?>(null) }
     var notice by remember { mutableStateOf("Save your profile, then set Qunswer as the default phone app to manage SIM calls.") }
-    var saving by remember { mutableStateOf(false) }
-    var isDefaultDialer by remember {
-        mutableStateOf(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            context.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_DIALER) == true)
+    var showSetupDialog by remember { mutableStateOf(false) }
+    var notificationsAllowed by remember { mutableStateOf(Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) }
+    var fullScreenAllowed by remember { mutableStateOf(Build.VERSION.SDK_INT < 34 || (context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true)) }
+    var isDefaultDialer by remember { mutableStateOf(isQunswerDefaultDialer(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(isDefaultDialer, notificationsAllowed, fullScreenAllowed) {
+        if (!isDefaultDialer || !notificationsAllowed || !fullScreenAllowed) showSetupDialog = true
     }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationsAllowed = Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                fullScreenAllowed = Build.VERSION.SDK_INT < 34 || (context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true)
+                isDefaultDialer = isQunswerDefaultDialer(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    var saving by remember { mutableStateOf(false) }
     val history by db.calls().observeAll().collectAsState(initial = emptyList())
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
@@ -119,19 +139,19 @@ private fun QunswerApp() {
         }
     }
 
-    val voiceSequence = remember(ttsEngine.value) {
+    val voiceSequence = remember(ttsEngine.value, speechRate) {
         ttsEngine.value?.let { engine ->
             VoiceMessageSequence(
                 engine = engine,
                 onStarted = { speaking = true },
                 onFinished = { speaking = false; notice = "Voice message preview completed." },
-                onFailure = { message -> speaking = false; notice = message }
+                onFailure = { message -> speaking = false; notice = message },
+                speechRate = speechRate
             )
         }
     }
     val roleRequestLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        isDefaultDialer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-            context.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_DIALER) == true
+        isDefaultDialer = isQunswerDefaultDialer(context)
         notice = if (isDefaultDialer) "Qunswer is now the default phone app." else "Default phone app selection was not completed."
     }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -200,6 +220,7 @@ private fun QunswerApp() {
                         put("companyName", savedCompany)
                         put("replyText", savedReply)
                         put("automationEnabled", enabled)
+                        put("speechRate", speechRate)
                         put("audioFileName", if (audioPath.isBlank()) "" else File(audioPath).name)
                         put("calls", JSONArray().apply {
                             history.forEach { item ->
@@ -261,6 +282,7 @@ private fun QunswerApp() {
                     settings.setProfileName(obj.optString("profileName"))
                     settings.setCompanyName(obj.optString("companyName"))
                     settings.setReplyText(obj.optString("replyText"))
+                    settings.setSpeechRate(obj.optDouble("speechRate", 1.0).toFloat().coerceIn(0.5f, 2.0f))
                     settings.setEnabled(false) // Safety: imported backup never turns automation on.
                     val audioName = obj.optString("audioFileName")
                     if (audioName.isNotBlank()) {
@@ -346,7 +368,11 @@ private fun QunswerApp() {
                                 if (manager != null && manager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
                                     roleRequestLauncher.launch(manager.createRequestRoleIntent(RoleManager.ROLE_DIALER))
                                 } else notice = "The default dialer role is not available on this device."
-                            } else notice = "The Android default dialer role request requires Android 10 or newer."
+                            } else {
+                                @Suppress("DEPRECATION")
+                                val changeDefault = Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, context.packageName)
+                                roleRequestLauncher.launch(changeDefault)
+                            }
                         }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp), colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Black)) {
                             Text(if (isDefaultDialer) "Check default phone app" else "Set as default phone app", fontWeight = FontWeight.Bold)
                         }
@@ -364,6 +390,10 @@ private fun QunswerApp() {
                                     } else notice = "Full-screen call alerts are allowed."
                                 } else notice = "Full-screen call alerts are controlled by Android notification settings on this version."
                             }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(30.dp)) { Text("Full-screen alerts") }
+                        }
+                        Text("Call screen: ${if (notificationsAllowed) "notifications allowed" else "notifications blocked"} · ${if (fullScreenAllowed) "full-screen allowed" else "full-screen access needed"}", color = if (notificationsAllowed && fullScreenAllowed) Electric else Color(0xFFFFC36B), fontSize = 11.sp)
+                        OutlinedButton(onClick = { showSetupDialog = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp)) {
+                            Icon(Icons.Default.Tune, null); Spacer(Modifier.width(6.dp)); Text("Check call setup")
                         }
                         OutlinedButton(onClick = { context.startActivity(Intent(context, DialerActivity::class.java)) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp)) {
                             Icon(Icons.Default.Dialpad, null); Spacer(Modifier.width(6.dp)); Text("Open dial pad")
@@ -409,6 +439,24 @@ private fun QunswerApp() {
                             else "Text mode: Welcome I'm {name} from {company} Company, then your message, then Bye bye.",
                             color = Color.Gray, fontSize = 11.sp
                         )
+                        if (audioPath.isBlank()) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                Text("Speech speed", color = Color.White, fontWeight = FontWeight.Medium)
+                                Text("${String.format(Locale.US, "%.2f", speechRateDraft)}×", color = Electric, fontWeight = FontWeight.Bold)
+                            }
+                            Slider(
+                                value = speechRateDraft,
+                                onValueChange = { value -> speechRateDraft = value },
+                                onValueChangeFinished = { scope.launch { settings.setSpeechRate(speechRateDraft) } },
+                                valueRange = 0.5f..2.0f,
+                                steps = 14,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Slower", color = Color.Gray, fontSize = 10.sp)
+                                Text("Faster", color = Color.Gray, fontSize = 10.sp)
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button(onClick = {
                                 runCatching {
@@ -533,6 +581,58 @@ private fun QunswerApp() {
                 Spacer(Modifier.height(20.dp))
             }
         }
+    }
+
+    if (showSetupDialog) {
+        AlertDialog(
+            onDismissRequest = { showSetupDialog = false },
+            containerColor = Panel,
+            title = { Text("Incoming call setup", color = Color.White) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SetupStatus("Default phone app", isDefaultDialer)
+                    SetupStatus("Notifications", notificationsAllowed)
+                    SetupStatus("Full-screen call alerts", fullScreenAllowed)
+                    Text("Android requires these system approvals to show Qunswer over the lock screen. Some approvals must be enabled in Android settings; the app cannot grant them silently.", color = Color.LightGray, fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showSetupDialog = false
+                    when {
+                        !isDefaultDialer -> {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                context.getSystemService(RoleManager::class.java)?.let { role -> roleRequestLauncher.launch(role.createRequestRoleIntent(RoleManager.ROLE_DIALER)) }
+                            } else {
+                                @Suppress("DEPRECATION")
+                                roleRequestLauncher.launch(Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, context.packageName))
+                            }
+                        }
+                        Build.VERSION.SDK_INT >= 33 && !notificationsAllowed -> notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        Build.VERSION.SDK_INT >= 34 && !fullScreenAllowed -> context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).setData(Uri.parse("package:${context.packageName}")))
+                        else -> notice = "Call setup approvals are complete. Keep Qunswer selected as the default phone app."
+                    }
+                }) { Text("Continue", color = Electric) }
+            },
+            dismissButton = { TextButton(onClick = { showSetupDialog = false }) { Text("Close", color = Color.LightGray) } }
+        )
+    }
+}
+
+@Composable
+private fun SetupStatus(label: String, ready: Boolean) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Color.White, fontSize = 13.sp)
+        Text(if (ready) "Ready" else "Action needed", color = if (ready) Electric else Color(0xFFFFC36B), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+private fun isQunswerDefaultDialer(context: android.content.Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        context.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_DIALER) == true
+    } else {
+        @Suppress("DEPRECATION")
+        (context.getSystemService(android.content.Context.TELECOM_SERVICE) as? TelecomManager)?.defaultDialerPackage == context.packageName
     }
 }
 

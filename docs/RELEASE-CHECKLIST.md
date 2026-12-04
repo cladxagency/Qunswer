@@ -1,10 +1,11 @@
-# Release checklist — Qunswer 0.2.1
+# Release checklist — Qunswer 0.2.2
 
 - [ ] Confirm Android Gradle build succeeds in GitHub Actions
 - [ ] Install APK on a physical Android device
 - [ ] Verify profile name, company and text persist after force-stop/reboot
 - [ ] Verify save button success and failure states
 - [ ] Verify text preview order: English greeting, user message, English sign-off
+- [ ] Verify speech-speed slider from 0.5× to 2.0× and persistence after app restart
 - [ ] Verify Arabic message segment uses installed Arabic TTS voice
 - [ ] Verify imported audio plays alone with no added speech
 - [ ] Verify microphone permission is requested only after tapping Record
@@ -13,9 +14,12 @@
 - [ ] Verify imported backup leaves automation OFF
 - [ ] Request ROLE_DIALER on Android 10+ and confirm Android accepts Qunswer as default phone app
 - [ ] Test ACTION_DIAL and outgoing dial pad
-- [ ] Test incoming call screen while locked, screen on, and app in foreground
+- [ ] Test incoming call screen while locked, screen on, app in foreground, and after process recreation
+- [ ] Confirm app does not need to remain open; Telecom binds the default InCallService for incoming calls
+- [ ] Confirm partial wake lock keeps the 10-second auto-answer window running while screen is off
 - [ ] Test Answer, Decline, Mute, End call and elapsed timer
-- [ ] Test notification permission and Android 14+ full-screen intent permission
+- [ ] Test notification permission and Android 14+ full-screen intent special access
+- [ ] Test setup dialog prompts for default dialer, notifications, and full-screen access in sequence
 - [ ] Verify completed calls appear in local history after returning to Qunswer
 - [ ] Test dual-SIM, call waiting, Bluetooth and manufacturer background restrictions
 - [ ] Confirm no personal data is uploaded to GitHub/Cloudflare

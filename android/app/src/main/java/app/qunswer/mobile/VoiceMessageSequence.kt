@@ -11,7 +11,8 @@ class VoiceMessageSequence(
     private val engine: TextToSpeech,
     private val onStarted: () -> Unit,
     private val onFinished: () -> Unit,
-    private val onFailure: (String) -> Unit
+    private val onFailure: (String) -> Unit,
+    private val speechRate: Float = 1.0f
 ) {
     private data class Segment(val text: String, val locale: Locale)
 
@@ -78,7 +79,7 @@ class VoiceMessageSequence(
             onFailure("The ${if (segment.locale.language == "ar") "Arabic" else "English"} voice is not installed or supported on this phone.")
             return
         }
-        engine.setSpeechRate(1.0f)
+        engine.setSpeechRate(speechRate.coerceIn(0.5f, 2.0f))
         val result = engine.speak(segment.text, TextToSpeech.QUEUE_FLUSH, null, "qunswer-segment-${index}")
         if (result != TextToSpeech.SUCCESS) {
             segments = emptyList()
