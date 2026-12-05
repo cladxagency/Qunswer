@@ -314,9 +314,11 @@ class QunswerInCallService : InCallService() {
     private fun showCallNotification(call: Call) {
         val incoming = call.state == Call.STATE_RINGING
         val manager = getSystemService(NotificationManager::class.java)
+        // Keep caller details outside runCatching so the fallback notification can use them too.
+        val handle = call.details.handle?.schemeSpecificPart.orEmpty()
+        val title = call.details.callerDisplayName?.takeIf { it.isNotBlank() }
+            ?: handle.ifBlank { "Unknown caller" }
         runCatching {
-            val handle = call.details.handle?.schemeSpecificPart.orEmpty()
-            val title = call.details.callerDisplayName?.takeIf { it.isNotBlank() } ?: handle.ifBlank { "Unknown caller" }
             val screenIntent = Intent(this, IncomingCallActivity::class.java).apply {
                 action = Intent.ACTION_MAIN
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
