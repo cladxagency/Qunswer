@@ -20,13 +20,13 @@ WhatsApp automated sending is not implemented in this starter. Use WhatsApp Busi
 
 ## Build through GitHub UI (no Terminal / CMD)
 
-1. Download and extract `Qunswer-v0.2.4-OEM-CALL-UPDATE.zip` on your device/computer using the normal file manager.
+1. Download and extract `Qunswer-v0.2.5-OEM-CALL-UPDATE.zip` on your device/computer using the normal file manager.
 2. Create a new GitHub repository named `Qunswer` (empty repository, no README/license auto-generation).
 3. Open the repository → **Add file → Upload files**.
 4. Upload the extracted project contents (the folders `.github`, `android`, `website`, `docs`, plus root files). GitHub's web uploader does not unpack a ZIP archive; uploading only the ZIP leaves it as an archive in the repository.
 5. Commit to the `main` branch.
 6. Open **Actions** → allow workflows if GitHub asks → run `Android Build` or wait for the push-triggered run.
-7. Open the successful workflow run → **Artifacts** → download `Qunswer-debug-apk`.
+7. Open the successful workflow run → **Artifacts** → download `Qunswer-v0.2.5-debug-apk`.
 8. Extract the downloaded artifact ZIP and install `app-debug.apk` on an Android test phone. Enable installation from the source you used when Android prompts you.
 
 ## Cloudflare Pages setup
@@ -112,17 +112,18 @@ Debug certificate SHA-256: `5B:8B:1B:3B:85:33:7B:8D:C1:7C:04:61:A4:72:7F:F1:74:F
 A default dialer `InCallService` can manage Telecom call controls, but public Android APIs do not provide a supported way for an ordinary app to inject a custom recording or TTS stream into the cellular call uplink. Local preview audio is not heard by the remote caller. A caller-audible greeting followed by hang-up exactly three seconds after playback must be implemented through a SIP/PBX/IVR media path. No provider or credentials are configured in this project, so that behavior is not falsely marked as implemented.
 
 
-## Qunswer 0.2.4
+## Qunswer 0.2.5
 
-- Version code 6 / version name 0.2.4.
-- Adds the browsable `tel:` route for dialer integration.
-- Adds optional Contacts permission and an “unknown numbers only” auto-answer scope. The default remains all incoming calls; the auto-answer timer remains 10 seconds by default. Contact lookup fails closed if permission/query is unavailable.
-- Places the Text/Audio switch and headphone-only local preview action alongside Finish.
-- Adds shortcuts to install/manage system TTS voice data (for example Google or Samsung engines where installed). Voice gender and exact dialect remain dependent on the engine's installed voice catalog.
-- Removes a duplicate date/time field from each call-history row.
-- Adds optional appear-on-top settings shortcut. For incoming calls, Android full-screen call notifications remain the primary supported presentation mechanism; overlay access is not a bypass for Android background launch policy.
-- Adds explicit build/device validation gates in `docs/RELEASE-CHECKLIST.md`.
+- Version code 7 / version name 0.2.5; package ID remains `app.qunswer.mobile`.
+- Incoming and ongoing call notifications show the caller number when Telecom supplies it. On call end, Qunswer posts a completed-call summary with number, duration and outcome (auto-answered, manually answered, declined or missed). Tapping it opens the app at call history.
+- The `InCallService.onBringToForeground()` callback launches Qunswer’s call activity when Telecom requests it; full-screen call notification delivery remains the lock-screen fallback and is retried after notification-post failures. The Android 14+ full-screen intent grant and manufacturer background policies remain under system/user control.
+- Adds a persistent English/Arabic toggle, RTL layout for the main screen and dial pad, and Arabic labels on the incoming-call screen. The main settings and voice workflow use Arabic translations; OEM settings and third-party TTS screens remain system-provided.
+- Audio UI now places the speaker preview icon beside Import/Record, the Text/Audio switch beside Finish, and local Save audio / Delete audio controls in a separate row. Audio remains in private app storage.
+- Adds a dedicated WhatsApp icon and removes the duplicate phone number in call-history rows.
+- The stable package ID and debug signing key are retained to support in-place debug updates from the same signing identity.
 
-**Build status:** this archive contains updated source, not a compiled APK. Gradle and Android SDK are unavailable in the current build environment. Run the included GitHub Actions `Android Build` workflow to produce the v0.2.4 debug APK. No physical-device verification is claimed.
+**Build status:** this archive contains updated source, not a compiled APK. Gradle and Android SDK are unavailable in this execution environment. Run the included GitHub Actions `Android Build` workflow to produce the v0.2.5 debug APK. No physical-device verification is claimed.
 
-**Install conflict note:** Android's “package conflicts with an existing package” commonly means an already-installed `app.qunswer.mobile` was signed with a different certificate. Android forbids an in-place update across signing identities. Export Qunswer's backup, uninstall that conflicting package, then install the new APK; future debug builds from this repository use the included stable debug key.
+**Cellular audio limitation:** a default-dialer `InCallService` can manage Telecom call controls, but public Android APIs do not provide a supported way for an ordinary app to inject custom recording or TTS into the cellular uplink. Caller-audible IVR and hang-up three seconds after playback require a selected SIP/PBX/carrier, a secured backend, number routing and real two-phone tests. No provider is selected or configured in this source.
+
+**Install conflict note:** Android cannot update an installed app across different signing identities. If Android reports a package conflict, export the app backup, uninstall the differently signed build, then install this build. Subsequent debug builds from this repository retain the included test signing key; it must never be used for production.

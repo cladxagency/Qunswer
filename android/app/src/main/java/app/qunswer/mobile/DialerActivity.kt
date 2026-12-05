@@ -29,6 +29,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +41,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import app.qunswer.mobile.data.SettingsStore
+import kotlinx.coroutines.launch
 
 private val DialerCyan = Color(0xFF00B5D9)
 private val DialerBlack = Color(0xFF000000)
@@ -58,6 +65,9 @@ class DialerActivity : ComponentActivity() {
 @Composable
 private fun DialerScreen(initialNumber: String) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val settings = remember { SettingsStore(context) }
+    val arabic by settings.arabicLanguage.collectAsState(initial = false)
+    val scope = rememberCoroutineScope()
     var number by remember { mutableStateOf(initialNumber) }
     var message by remember { mutableStateOf("") }
     fun placeCall() {
@@ -71,15 +81,21 @@ private fun DialerScreen(initialNumber: String) {
         if (granted) placeCall() else message = "Phone permission is required to place a call."
     }
 
+    CompositionLocalProvider(LocalLayoutDirection provides if (arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
     MaterialTheme(colorScheme = darkColorScheme(primary = DialerCyan, background = DialerBlack)) {
         Surface(modifier = Modifier.fillMaxSize(), color = DialerBlack) {
             Column(modifier = Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                Text("Qunswer dialer", color = Color.White, fontSize = 25.sp)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (arabic) "Qunswer للاتصال" else "Qunswer dialer", color = Color.White, fontSize = 25.sp)
+                    androidx.compose.material3.TextButton(onClick = { scope.launch { settings.setArabicLanguage(!arabic) } }) {
+                        Text(if (arabic) "English" else "العربية", color = DialerCyan)
+                    }
+                }
                 OutlinedTextField(
                     value = number,
                     onValueChange = { number = it.filter { ch -> ch.isDigit() || ch == '+' || ch == '*' || ch == '#' } },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Phone number") },
+                    label = { Text(if (arabic) "رقم الهاتف" else "Phone number") },
                     singleLine = true,
                     shape = RoundedCornerShape(30.dp)
                 )
@@ -98,7 +114,7 @@ private fun DialerScreen(initialNumber: String) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = { number = number.dropLast(1) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(30.dp)) {
-                        Text("Delete")
+                        Text(if (arabic) "حذف" else "Delete")
                     }
                     Button(
                         onClick = {
@@ -111,11 +127,12 @@ private fun DialerScreen(initialNumber: String) {
                     ) {
                         androidx.compose.material3.Icon(Icons.Default.Call, null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Call")
+                        Text(if (arabic) "اتصال" else "Call")
                     }
                 }
-                if (message.isNotBlank()) Text(message, color = DialerCyan)
+                if (message.isNotBlank()) Text(if (arabic) message.replace("Enter a phone number first.", "أدخل رقم الهاتف أولاً.").replace("Phone permission is required to place a call.", "يلزم إذن الهاتف لإجراء المكالمة.") else message, color = DialerCyan)
             }
         }
+    }
     }
 }

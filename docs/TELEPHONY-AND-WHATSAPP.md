@@ -81,7 +81,20 @@ The cellular uplink restriction remains unchanged: there is no supported public 
 
 - The default-dialer activity also declares the browsable `tel:` VIEW route alongside `ACTION_DIAL`.
 - Contacts access is optional and is used only for the “unknown numbers only” auto-answer scope. If permission is denied or lookup fails, the app fails closed and does not auto-answer uncertain callers.
-- `SYSTEM_ALERT_WINDOW` is exposed as a user-controlled special access shortcut, but the incoming-call screen should be delivered by Android's call-category full-screen notification and Telecom UI, not by keeping a permanent overlay service alive. The overlay permission is not a substitute for full-screen notification access.
+- Qunswer uses the official Telecom in-call UI callback and full-screen call notification rather than a persistent `SYSTEM_ALERT_WINDOW` overlay. This keeps the call screen scoped to actual calls and avoids requesting unrelated overlay access.
 - Text/audio mode now has an inline switch and a headphone-only local audio preview control next to Finish. TTS engine/language installation and system TTS settings are linked from the voice section. These are local preview tools only.
 - Android 14+ full-screen intent policy and manufacturer background management remain user/system controlled. The app cannot silently grant these special accesses or guarantee identical behavior on every OEM firmware.
 - Custom DNS does not block core local Telecom, DataStore, Room, MediaPlayer or Android TTS functionality because these do not rely on advertising endpoints. Any future cloud IVR/PBX integration will require its provider endpoint to be reachable; DNS filtering can block external providers if the user blocks those domains.
+
+
+## Qunswer 0.2.5 updates
+
+- The active-call notification now includes the caller number when Telecom provides it.
+- When a call is removed, Qunswer replaces the ongoing notification with a completed-call summary containing the number, duration and outcome (auto-answered, manually answered, declined or missed). Tapping the summary opens Qunswer and scrolls to call history.
+- The service now handles Telecom `onBringToForeground(showDialpad)` and launches the Qunswer in-call activity from that system callback. The full-screen notification remains the lock-screen/idle fallback and is retried after notification-post failures. Android 14+ full-screen intent access remains a user/system decision.
+- The app includes an in-app English/Arabic toggle, RTL layout direction, Arabic incoming-call labels, and translations for the main settings and voice workflow. Some OEM-provided system dialogs and system TTS settings remain in the device's language.
+- Audio import/record preview is separated from the finish/mode control; local Save audio and Delete audio actions are provided. WhatsApp call-history action uses a dedicated WhatsApp-style icon.
+- The package ID and debug signing identity are unchanged; version is 0.2.5 / versionCode 7.
+
+### Still not possible in the local SIM path
+The local audio player and Android TTS only play on the device. They cannot be routed into a cellular call uplink through a supported public Android API. No IVR/PBX service is embedded or provisioned in this package. A working IVR needs a selected SIP/PBX carrier, a reachable server/backend, credentials stored server-side, and a business number/call-forwarding route. A DNS filter can block that external provider if it blocks its domains; local Telecom, local files, local database and local TTS do not need ad/analytics domains.

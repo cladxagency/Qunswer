@@ -23,6 +23,7 @@ class SettingsStore(private val context: Context) {
         val audioMode = booleanPreferencesKey("audio_mode")
         val autoAnswerDelaySeconds = intPreferencesKey("auto_answer_delay_seconds")
         val autoAnswerUnknownOnly = booleanPreferencesKey("auto_answer_unknown_only")
+        val arabicLanguage = booleanPreferencesKey("arabic_language")
     }
 
     val enabled: Flow<Boolean> = context.dataStore.data.map { it[Keys.enabled] ?: false }
@@ -34,6 +35,7 @@ class SettingsStore(private val context: Context) {
     val audioMode: Flow<Boolean> = context.dataStore.data.map { prefs -> prefs[Keys.audioMode] ?: !prefs[Keys.audioPath].isNullOrBlank() }
     val autoAnswerDelaySeconds: Flow<Int> = context.dataStore.data.map { (it[Keys.autoAnswerDelaySeconds] ?: 10).coerceIn(3, 60) }
     val autoAnswerUnknownOnly: Flow<Boolean> = context.dataStore.data.map { it[Keys.autoAnswerUnknownOnly] ?: false }
+    val arabicLanguage: Flow<Boolean> = context.dataStore.data.map { it[Keys.arabicLanguage] ?: false }
 
     suspend fun saveProfile(profileName: String, companyName: String, replyText: String) =
         context.dataStore.edit { prefs ->
@@ -51,4 +53,5 @@ class SettingsStore(private val context: Context) {
     suspend fun setAudioMode(value: Boolean) = context.dataStore.edit { it[Keys.audioMode] = value }
     suspend fun setAutoAnswerDelaySeconds(value: Int) = context.dataStore.edit { it[Keys.autoAnswerDelaySeconds] = value.coerceIn(3, 60) }
     suspend fun setAutoAnswerUnknownOnly(value: Boolean) = context.dataStore.edit { it[Keys.autoAnswerUnknownOnly] = value }
+    suspend fun setArabicLanguage(value: Boolean) = context.dataStore.edit { it[Keys.arabicLanguage] = value }
 }

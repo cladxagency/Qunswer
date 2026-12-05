@@ -52,6 +52,19 @@ class QunswerInCallService : InCallService() {
         createCallChannel()
     }
 
+    /** Telecom calls this when the in-call UI should be brought to the foreground. */
+    override fun onBringToForeground(showDialpad: Boolean) {
+        super.onBringToForeground(showDialpad)
+        val intent = Intent(this, IncomingCallActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_SHOW_DIALPAD, showDialpad)
+        }
+        runCatching { startActivity(intent) }
+            .onFailure { error -> android.util.Log.e("QunswerInCallService", "IN_CALL_UI_LAUNCH_FAILED", error) }
+    }
+
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
         records[call] = CallRecord(startedAt = System.currentTimeMillis())
@@ -74,7 +87,7 @@ class QunswerInCallService : InCallService() {
                         cancelAutoAnswer(call)
                         records[call]?.apply {
                             if (connectedAtElapsed == 0L) connectedAtElapsed = SystemClock.elapsedRealtime()
-                            outcome = if (autoAnswerTriggered) "auto_answered" else "answered"
+                            outcome = if (autoAnswerTriggered) "auto_answered" else "answered_manually"
                         }
                         CallSessionStore.setConnectedAt(records[call]?.connectedAtElapsed ?: SystemClock.elapsedRealtime())
                     }
@@ -198,6 +211,7 @@ class QunswerInCallService : InCallService() {
             val duration = if (record.connectedAtElapsed > 0L)
                 ((SystemClock.elapsedRealtime() - record.connectedAtElapsed) / 1000L).coerceAtLeast(0L)
             else 0L
+            showCompletedCallNotification(number, displayName, duration, record.outcome)
             serviceScope.launch {
                 runCatching {
                     QunswerDatabase.get(applicationContext).calls().insert(
@@ -209,16 +223,62 @@ class QunswerInCallService : InCallService() {
                             outcome = record.outcome
                         )
                     )
+                }.onFailure { error ->
+                    android.util.Log.e("QunswerInCallService", "CALL_HISTORY_WRITE_FAILED", error)
                 }
             }
+        } else {
+            getSystemService(NotificationManager::class.java).cancel(CALL_NOTIFICATION_ID)
         }
-        if (CallSessionStore.activeCall.value.call === call) {
-            CallSessionStore.publish(null)
-            CallSessionStore.setConnectedAt(0L)
-            CallSessionStore.setMutedState(false)
-            CallSessionStore.setAutoAnswerCountdown(0)
+        val remainingCall = records.keys.firstOrNull()
+        if (remainingCall != null) {
+            CallSessionStore.publish(remainingCall)
+            showCallNotification(remainingCall)
+        } else {
+            getSystemService(NotificationManager::class.java).cancel(CALL_NOTIFICATION_ID)
+            if (CallSessionStore.activeCall.value.call === call) {
+                CallSessionStore.publish(null)
+                CallSessionStore.setConnectedAt(0L)
+                CallSessionStore.setMutedState(false)
+                CallSessionStore.setAutoAnswerCountdown(0)
+            }
         }
-        getSystemService(NotificationManager::class.java).cancel(CALL_NOTIFICATION_ID)
+    }
+
+    private fun showCompletedCallNotification(number: String, displayName: String, durationSeconds: Long, outcome: String) {
+        val manager = getSystemService(NotificationManager::class.java)
+        val caller = displayName.takeIf { it.isNotBlank() } ?: number.ifBlank { "Unknown caller" }
+        val method = when (outcome) {
+            "auto_answered" -> "Auto-answered"
+            "answered_manually", "answered" -> "Answered manually"
+            "rejected" -> "Declined"
+            else -> "Missed"
+        }
+        val title = if (outcome == "missed") "Missed call" else "Call ended"
+        val details = "${number.ifBlank { caller }} · ${durationSeconds}s · $method"
+        val openHistory = Intent(this, app.qunswer.mobile.MainActivity::class.java).apply {
+            putExtra(app.qunswer.mobile.MainActivity.EXTRA_OPEN_HISTORY, true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val contentIntent = PendingIntent.getActivity(
+            this, COMPLETED_NOTIFICATION_ID, openHistory,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, CALL_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_call_notification)
+            .setContentTitle("$title · $caller")
+            .setContentText(details)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(details))
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(contentIntent)
+            .build()
+        runCatching { manager.notify(COMPLETED_NOTIFICATION_ID, notification) }
+            .onFailure { error -> android.util.Log.e("QunswerInCallService", "CALL_SUMMARY_NOTIFICATION_FAILED", error) }
     }
 
     override fun onCallAudioStateChanged(audioState: android.telecom.CallAudioState) {
@@ -279,8 +339,8 @@ class QunswerInCallService : InCallService() {
             } else true
             val builder = NotificationCompat.Builder(this, CALL_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_call_notification)
-                .setContentTitle(if (incoming) "Incoming call" else "Call in progress")
-                .setContentText(title)
+                .setContentTitle(if (incoming) "Incoming call · $title" else "Call in progress · $title")
+                .setContentText(handle.ifBlank { "Unknown number" })
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -289,7 +349,7 @@ class QunswerInCallService : InCallService() {
                 .setContentIntent(screenPendingIntent)
                 .setOnlyAlertOnce(true)
             if (incoming) {
-                if (fullScreenAllowed && fullScreenShown.add(call)) builder.setFullScreenIntent(screenPendingIntent, true)
+                if (fullScreenAllowed && !fullScreenShown.contains(call)) builder.setFullScreenIntent(screenPendingIntent, true)
                 val person = CompatPerson.Builder().setName(title).setImportant(true).build()
                 if (Build.VERSION.SDK_INT >= 31) {
                     builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(person, declineIntent, answerIntent))
@@ -308,6 +368,7 @@ class QunswerInCallService : InCallService() {
                 }
             }
             manager.notify(CALL_NOTIFICATION_ID, builder.build())
+            if (incoming && fullScreenAllowed) fullScreenShown.add(call)
         }.onFailure { error ->
             // Never let notification styling failure take down Telecom's bound InCallService.
             runCatching {
@@ -318,8 +379,8 @@ class QunswerInCallService : InCallService() {
                 )
                 val fallback = NotificationCompat.Builder(this, CALL_CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_call_notification)
-                    .setContentTitle(if (incoming) "Incoming call" else "Call in progress")
-                    .setContentText("Open Qunswer to manage this call")
+                    .setContentTitle(if (incoming) "Incoming call · $title" else "Call in progress · $title")
+                    .setContentText(handle.ifBlank { "Open Qunswer to manage this call" })
                     .setCategory(NotificationCompat.CATEGORY_CALL)
                     .setPriority(NotificationCompat.PRIORITY_MAX)
                     .setOngoing(true)
@@ -343,7 +404,9 @@ class QunswerInCallService : InCallService() {
     }
 
     companion object {
-        private const val CALL_CHANNEL_ID = "qunswer_calls_v3"
+        private const val CALL_CHANNEL_ID = "qunswer_calls_v4"
         private const val CALL_NOTIFICATION_ID = 7101
+        private const val COMPLETED_NOTIFICATION_ID = 7102
+        private const val EXTRA_SHOW_DIALPAD = "app.qunswer.mobile.SHOW_DIALPAD"
     }
 }

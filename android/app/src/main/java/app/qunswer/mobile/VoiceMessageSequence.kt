@@ -33,7 +33,7 @@ class VoiceMessageSequence(
         segments = if (isArabic) {
             val egyptian = Locale("ar", "EG")
             listOf(
-                Segment("أهلاً، معاك $cleanName من شركة $cleanCompany،", egyptian, true),
+                Segment("أهلاً، معك $cleanName، من شركة $cleanCompany،", egyptian, true),
                 Segment(cleanMessage, egyptian, true),
                 Segment("مع السلامة.", egyptian, true)
             )
