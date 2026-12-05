@@ -35,7 +35,7 @@ class VoiceMessageSequence(
             listOf(
                 Segment("أهلاً، معاك $cleanName من شركة $cleanCompany،", egyptian, true),
                 Segment(cleanMessage, egyptian, true),
-                Segment("باي باي.", egyptian, true)
+                Segment("مع السلامة.", egyptian, true)
             )
         } else {
             listOf(

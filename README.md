@@ -20,7 +20,7 @@ WhatsApp automated sending is not implemented in this starter. Use WhatsApp Busi
 
 ## Build through GitHub UI (no Terminal / CMD)
 
-1. Download and extract `Qunswer-v0.2.3-OEM-CALL-UPDATE.zip` on your device/computer using the normal file manager.
+1. Download and extract `Qunswer-v0.2.4-OEM-CALL-UPDATE.zip` on your device/computer using the normal file manager.
 2. Create a new GitHub repository named `Qunswer` (empty repository, no README/license auto-generation).
 3. Open the repository → **Add file → Upload files**.
 4. Upload the extracted project contents (the folders `.github`, `android`, `website`, `docs`, plus root files). GitHub's web uploader does not unpack a ZIP archive; uploading only the ZIP leaves it as an archive in the repository.
@@ -110,3 +110,19 @@ Debug certificate SHA-256: `5B:8B:1B:3B:85:33:7B:8D:C1:7C:04:61:A4:72:7F:F1:74:F
 ### Cellular audio limitation
 
 A default dialer `InCallService` can manage Telecom call controls, but public Android APIs do not provide a supported way for an ordinary app to inject a custom recording or TTS stream into the cellular call uplink. Local preview audio is not heard by the remote caller. A caller-audible greeting followed by hang-up exactly three seconds after playback must be implemented through a SIP/PBX/IVR media path. No provider or credentials are configured in this project, so that behavior is not falsely marked as implemented.
+
+
+## Qunswer 0.2.4
+
+- Version code 6 / version name 0.2.4.
+- Adds the browsable `tel:` route for dialer integration.
+- Adds optional Contacts permission and an “unknown numbers only” auto-answer scope. The default remains all incoming calls; the auto-answer timer remains 10 seconds by default. Contact lookup fails closed if permission/query is unavailable.
+- Places the Text/Audio switch and headphone-only local preview action alongside Finish.
+- Adds shortcuts to install/manage system TTS voice data (for example Google or Samsung engines where installed). Voice gender and exact dialect remain dependent on the engine's installed voice catalog.
+- Removes a duplicate date/time field from each call-history row.
+- Adds optional appear-on-top settings shortcut. For incoming calls, Android full-screen call notifications remain the primary supported presentation mechanism; overlay access is not a bypass for Android background launch policy.
+- Adds explicit build/device validation gates in `docs/RELEASE-CHECKLIST.md`.
+
+**Build status:** this archive contains updated source, not a compiled APK. Gradle and Android SDK are unavailable in the current build environment. Run the included GitHub Actions `Android Build` workflow to produce the v0.2.4 debug APK. No physical-device verification is claimed.
+
+**Install conflict note:** Android's “package conflicts with an existing package” commonly means an already-installed `app.qunswer.mobile` was signed with a different certificate. Android forbids an in-place update across signing identities. Export Qunswer's backup, uninstall that conflicting package, then install the new APK; future debug builds from this repository use the included stable debug key.

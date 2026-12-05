@@ -12,6 +12,8 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.telecom.Call
 import android.telecom.InCallService
+import android.provider.ContactsContract
+import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person as CompatPerson
 import app.qunswer.mobile.IncomingCallActivity
@@ -119,12 +121,17 @@ class QunswerInCallService : InCallService() {
         serviceScope.launch {
             val settings = SettingsStore(applicationContext)
             val enabled = runCatching { settings.enabled.first() }.getOrDefault(false)
+            val unknownOnly = runCatching { settings.autoAnswerUnknownOnly.first() }.getOrDefault(false)
+            val contactPermission = checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val isKnownContact = if (unknownOnly && contactPermission) {
+                runCatching { isNumberInContacts(call.details.handle?.schemeSpecificPart.orEmpty()) }.getOrDefault(true)
+            } else if (unknownOnly) true else false
             val delaySeconds = runCatching { settings.autoAnswerDelaySeconds.first() }.getOrDefault(10).coerceIn(3, 60)
             val deadline = ringingAt + delaySeconds * 1000L
             mainHandler.post {
                 // A manual answer/reject removes this pending marker and wins the race.
                 if (!pendingAutoAnswerChecks.remove(call)) return@post
-                if (!enabled || call.state != Call.STATE_RINGING || records[call] == null) {
+                if (!enabled || (unknownOnly && isKnownContact) || call.state != Call.STATE_RINGING || records[call] == null) {
                     autoAnswerWakeLocks.remove(call)?.let { lock -> runCatching { if (lock.isHeld) lock.release() } }
                     return@post
                 }
@@ -132,6 +139,17 @@ class QunswerInCallService : InCallService() {
                 scheduleAutoAnswer(call, deadline)
             }
         }
+    }
+
+    private fun isNumberInContacts(number: String): Boolean {
+        if (number.isBlank()) return true
+        val uri = ContactsContract.PhoneLookup.CONTENT_FILTER_URI.buildUpon()
+            .appendPath(number).build()
+        contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup._ID), null, null, null)?.use { cursor ->
+            return cursor.moveToFirst()
+        }
+        // Fail closed: if contacts cannot be queried, do not auto-answer an uncertain number.
+        return true
     }
 
     private fun scheduleAutoAnswer(call: Call, deadline: Long) {

@@ -79,6 +79,7 @@ private fun QunswerApp() {
     val speechRate by settings.speechRate.collectAsState(initial = 1.0f)
     val audioMode by settings.audioMode.collectAsState(initial = audioPath.isNotBlank())
     val autoAnswerDelay by settings.autoAnswerDelaySeconds.collectAsState(initial = 10)
+    val autoAnswerUnknownOnly by settings.autoAnswerUnknownOnly.collectAsState(initial = false)
     var speechRateDraft by remember(speechRate) { mutableFloatStateOf(speechRate) }
     var autoAnswerDelayDraft by remember(autoAnswerDelay) { mutableFloatStateOf(autoAnswerDelay.toFloat()) }
 
@@ -96,6 +97,7 @@ private fun QunswerApp() {
     var showDeviceGuide by remember { mutableStateOf(false) }
     var notificationsAllowed by remember { mutableStateOf(Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) }
     var fullScreenAllowed by remember { mutableStateOf(Build.VERSION.SDK_INT < 34 || (context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true)) }
+    var contactsAllowed by remember { mutableStateOf(context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) }
     var isDefaultDialer by remember { mutableStateOf(isQunswerDefaultDialer(context)) }
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(isDefaultDialer, notificationsAllowed, fullScreenAllowed) {
@@ -106,6 +108,7 @@ private fun QunswerApp() {
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationsAllowed = Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
                 fullScreenAllowed = Build.VERSION.SDK_INT < 34 || (context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true)
+                contactsAllowed = context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
                 isDefaultDialer = isQunswerDefaultDialer(context)
             }
         }
@@ -162,6 +165,16 @@ private fun QunswerApp() {
     }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notice = if (granted) "Call notifications allowed." else "Notifications are disabled; incoming call alerts may be limited."
+    }
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        contactsAllowed = granted
+        if (granted) {
+            scope.launch { settings.setAutoAnswerUnknownOnly(true) }
+            notice = "Contacts access enabled. Unknown-number-only auto-answer is now active."
+        } else {
+            scope.launch { settings.setAutoAnswerUnknownOnly(false) }
+            notice = "Contacts access denied. Unknown-number-only mode remains off."
+        }
     }
     val directCallPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val numberToCall = pendingCallNumber
@@ -240,6 +253,7 @@ private fun QunswerApp() {
                         put("speechRate", speechRate)
                         put("audioMode", audioMode)
                         put("autoAnswerDelaySeconds", autoAnswerDelay)
+                        put("autoAnswerUnknownOnly", autoAnswerUnknownOnly)
                         put("audioFileName", if (audioPath.isBlank()) "" else File(audioPath).name)
                         put("calls", JSONArray().apply {
                             history.forEach { item ->
@@ -303,6 +317,7 @@ private fun QunswerApp() {
                     settings.setReplyText(obj.optString("replyText"))
                     settings.setSpeechRate(obj.optDouble("speechRate", 1.0).toFloat().coerceIn(0.5f, 2.0f))
                     settings.setAutoAnswerDelaySeconds(obj.optInt("autoAnswerDelaySeconds", 10).coerceIn(3, 60))
+                    settings.setAutoAnswerUnknownOnly(obj.optBoolean("autoAnswerUnknownOnly", false))
                     val audioName = obj.optString("audioFileName")
                     settings.setAudioMode(obj.optBoolean("audioMode", audioName.isNotBlank()))
                     settings.setEnabled(false) // Safety: imported backup never turns automation on.
@@ -391,6 +406,20 @@ private fun QunswerApp() {
                             Text("3 sec", color = Color.Gray, fontSize = 10.sp)
                             Text("60 sec", color = Color.Gray, fontSize = 10.sp)
                         }
+                        HorizontalDivider(color = Color.DarkGray)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Auto-answer unknown numbers only", color = Color.White, fontWeight = FontWeight.Medium)
+                                Text("When enabled, saved contacts are not auto-answered. Contacts permission is required.", color = Color.Gray, fontSize = 11.sp)
+                            }
+                            Switch(checked = autoAnswerUnknownOnly, onCheckedChange = { value ->
+                                if (value && !contactsAllowed) contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                else scope.launch { settings.setAutoAnswerUnknownOnly(value); notice = if (value) "Unknown numbers only mode enabled." else "All incoming calls mode enabled." }
+                            })
+                        }
+                        if (autoAnswerUnknownOnly && !contactsAllowed) {
+                            TextButton(onClick = { contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS) }) { Text("Allow contacts access", color = Electric) }
+                        }
                     }
                 }
 
@@ -429,6 +458,17 @@ private fun QunswerApp() {
                             }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(30.dp)) { Text("Full-screen alerts") }
                         }
                         Text("Call screen: ${if (notificationsAllowed) "notifications allowed" else "notifications blocked"} · ${if (fullScreenAllowed) "full-screen allowed" else "full-screen access needed"}", color = if (notificationsAllowed && fullScreenAllowed) Electric else Color(0xFFFFC36B), fontSize = 11.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = {
+                                if (contactsAllowed) notice = "Contacts permission is already allowed."
+                                else contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                            }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(30.dp)) { Text(if (contactsAllowed) "Contacts allowed" else "Allow contacts") }
+                            OutlinedButton(onClick = {
+                                if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(context)) {
+                                    context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+                                } else notice = "Appear-on-top special access is enabled. Qunswer uses its full-screen call notification for incoming calls."
+                            }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(30.dp)) { Text("Appear on top") }
+                        }
                         OutlinedButton(onClick = { showSetupDialog = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp)) {
                             Icon(Icons.Default.Tune, null); Spacer(Modifier.width(6.dp)); Text("Check call setup")
                         }
@@ -546,6 +586,16 @@ private fun QunswerApp() {
                             }
                         }
                         Text(if (ttsReady) "Arabic text uses the best installed Arabic (Egypt) voice; a female voice is selected when the engine exposes one. English and other text use the English voice." else ttsError.ifBlank { "Preparing the phone's speech engine…" }, color = Color.Gray, fontSize = 11.sp)
+                        Surface(color = Color(0xFF0B1215), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("TTS VOICE LIBRARIES", color = Electric, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                Text("Install or manage language voices supplied by Google Speech Services, Samsung TTS, or another engine available on this phone. Qunswer cannot silently download proprietary voice packs.", color = Color.Gray, fontSize = 11.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { runCatching { context.startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)) }.onFailure { notice = "TTS data installer is unavailable." } }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(30.dp)) { Text("Install voices") }
+                                    OutlinedButton(onClick = { runCatching { context.startActivity(Intent("com.android.settings.TTS_SETTINGS")) }.onFailure { notice = "TTS settings are unavailable on this device." } }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(30.dp)) { Text("TTS settings") }
+                                }
+                            }
+                        }
                         HorizontalDivider(color = Color.DarkGray)
                         Text(if (audioPath.isBlank()) "No recording selected — text mode is active" else "Selected audio: ${File(audioPath).name}", color = Color.White, fontWeight = FontWeight.Medium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -565,27 +615,38 @@ private fun QunswerApp() {
                                     recording = false
                                     if (finalized) {
                                         scope.launch { settings.setAudioMode(true) }
-                                        notice = "Recording saved and selected. Audio mode is active; preview will play this recording only."
+                                        notice = "Recording saved and selected. Audio mode is active."
                                     } else {
                                         scope.launch { settings.setAudioMode(false) }
-                                        notice = "Recording could not be finalized. Record a new message before using audio mode."
+                                        notice = "Recording could not be finalized. Record a new message."
                                     }
                                 }
                             }, enabled = recording, modifier = Modifier.weight(1f), shape = RoundedCornerShape(30.dp)) {
                                 Icon(Icons.Default.Stop, null); Spacer(Modifier.width(5.dp)); Text("Finish")
                             }
-                            OutlinedButton(onClick = {
-                                if (audioMode) {
-                                    scope.launch { settings.setAudioMode(false); notice = "Text mode selected. Your saved audio file is kept." }
-                                } else if (audioPath.isNotBlank() && File(audioPath).exists()) {
-                                    scope.launch { settings.setAudioMode(true); notice = "Audio mode selected." }
-                                } else {
-                                    audioPicker.launch(arrayOf("audio/*"))
-                                    notice = "Choose an audio file to activate audio mode."
-                                }
-                            }, enabled = !recording, modifier = Modifier.weight(1.25f), shape = RoundedCornerShape(30.dp)) {
-                                Icon(if (audioMode) Icons.Default.TextFields else Icons.Default.GraphicEq, null)
-                                Spacer(Modifier.width(5.dp)); Text(if (audioMode) "Use text" else "Use audio")
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Switch(checked = audioMode, enabled = !recording && (audioPath.isNotBlank() || !audioMode), onCheckedChange = { value ->
+                                    if (value && (audioPath.isBlank() || !File(audioPath).exists())) {
+                                        audioPicker.launch(arrayOf("audio/*"))
+                                    } else scope.launch { settings.setAudioMode(value); notice = if (value) "Uploaded/recorded audio selected." else "Custom text selected." }
+                                })
+                                Text(if (audioMode) "Audio" else "Text", color = Color.Gray, fontSize = 10.sp)
+                            }
+                            IconButton(onClick = {
+                                runCatching {
+                                    require(audioPath.isNotBlank()) { "Select or record an audio file first." }
+                                    val audio = File(audioPath)
+                                    require(audio.exists() && audio.isFile) { "The selected audio file is missing." }
+                                    player?.release()
+                                    player = MediaPlayer().apply {
+                                        setDataSource(audio.absolutePath)
+                                        setOnCompletionListener { playing = false; it.release(); player = null; notice = "Audio preview completed." }
+                                        prepare(); start()
+                                    }
+                                    playing = true
+                                }.onFailure { notice = "Audio preview failed: ${it.message}" }
+                            }, enabled = !recording && !playing && audioPath.isNotBlank()) {
+                                Icon(Icons.Default.Headphones, contentDescription = "Preview selected recording", tint = Electric)
                             }
                         }
                         if (audioPath.isNotBlank()) {
@@ -641,7 +702,6 @@ private fun QunswerApp() {
                                             Icon(Icons.Default.Chat, contentDescription = "Open WhatsApp chat for ${item.phoneNumber}", tint = Cyan)
                                         }
                                     }
-                                    Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(item.startedAt)), color = Cyan, fontSize = 10.sp)
                                 }
                                 HorizontalDivider(color = Color.DarkGray)
                             }

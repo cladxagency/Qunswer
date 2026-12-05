@@ -75,3 +75,13 @@ Real-device verification is still required for default-dialer role eligibility, 
 - Call-history rows now offer direct call initiation (with runtime permission if needed) and a WhatsApp handoff via `wa.me`.
 
 The cellular uplink restriction remains unchanged: there is no supported public Android API for injecting an app's TTS/audio into an ordinary SIM call. The required announcement + three-second post-playback hang-up must be implemented in a SIP/PBX/IVR call flow.
+
+
+## Qunswer 0.2.4 implementation notes
+
+- The default-dialer activity also declares the browsable `tel:` VIEW route alongside `ACTION_DIAL`.
+- Contacts access is optional and is used only for the “unknown numbers only” auto-answer scope. If permission is denied or lookup fails, the app fails closed and does not auto-answer uncertain callers.
+- `SYSTEM_ALERT_WINDOW` is exposed as a user-controlled special access shortcut, but the incoming-call screen should be delivered by Android's call-category full-screen notification and Telecom UI, not by keeping a permanent overlay service alive. The overlay permission is not a substitute for full-screen notification access.
+- Text/audio mode now has an inline switch and a headphone-only local audio preview control next to Finish. TTS engine/language installation and system TTS settings are linked from the voice section. These are local preview tools only.
+- Android 14+ full-screen intent policy and manufacturer background management remain user/system controlled. The app cannot silently grant these special accesses or guarantee identical behavior on every OEM firmware.
+- Custom DNS does not block core local Telecom, DataStore, Room, MediaPlayer or Android TTS functionality because these do not rely on advertising endpoints. Any future cloud IVR/PBX integration will require its provider endpoint to be reachable; DNS filtering can block external providers if the user blocks those domains.
